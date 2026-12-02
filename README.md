@@ -41,7 +41,7 @@ occupied route receives `Conflict` locally or NAK on USB PD.
 | Controller | Source delivery |
 | --- | --- |
 | PTN5110 | The NXP MCUXpresso core and PTN5110 driver are included. |
-| FUSB302B | The C++ driver binding, HAL and Alt Mode adapter are included. A compatible local onsemi core is required for linking. |
+| FUSB302B | The onsemi v4.1.2 core, C++ binding, HAL and Alt Mode adapter are included. |
 
 The NXP baseline is 25.06.00 with targeted PTN5110 fixes from 26.09.00.
 [NXP middleware](https://github.com/nxp-mcuxpresso/mcuxsdk-middleware-usb/tree/release/26.09.00/pd) · [PTN5110 data sheet](https://www.nxp.com/docs/en/data-sheet/PTN5110.pdf) · [PTN5110NTHQ errata](https://www.nxp.com/docs/en/errata/ES_PTN5110NTHQ.pdf)
@@ -77,13 +77,15 @@ Feel free to open issues for bugs, feature proposals, or integration questions.
 
 ## License
 
-The codebase is dual-licensed:
+The components retain their respective licenses.
 
 - **BSD-3-Clause** for the original NXP USB PD stack sources located in
   `third_party/nxp_pd/`.
 - **MIT** for the adaptations and new material authored by Stefano Fante / STLINE SRL.
 
-See `LICENSE` for the complete legal text and attribution requirements.
+- **onsemi software terms** for the FUSB302B reference code and its vendor configuration.
+
+See [LICENSE](LICENSE) and the notices in [vendor/onsemi](vendor/onsemi).
 
 ## Acknowledgements
 

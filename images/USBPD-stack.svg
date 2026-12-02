@@ -49,7 +49,7 @@
 <title>fusb</title>
 <path fill="#153b58" stroke="#417899" d="M281.9,-244C281.9,-244 32.9,-244 32.9,-244 26.9,-244 20.9,-238 20.9,-232 20.9,-232 20.9,-196 20.9,-196 20.9,-190 26.9,-184 32.9,-184 32.9,-184 281.9,-184 281.9,-184 287.9,-184 293.9,-190 293.9,-196 293.9,-196 293.9,-232 293.9,-232 293.9,-238 287.9,-244 281.9,-244"/>
 <text text-anchor="middle" x="157.4" y="-224.6" font-family="DejaVu Sans" font-size="13.00" fill="#ffffff">FUSB302B path</text>
-<text text-anchor="middle" x="157.4" y="-210.6" font-family="DejaVu Sans" font-size="13.00" fill="#ffffff">Local onsemi&#45;compatible core</text>
+<text text-anchor="middle" x="157.4" y="-210.6" font-family="DejaVu Sans" font-size="13.00" fill="#ffffff">Bundled onsemi reference core</text>
 <text text-anchor="middle" x="157.4" y="-196.6" font-family="DejaVu Sans" font-size="13.00" fill="#ffffff">FUSB302B registers, FIFO and INT_N</text>
 </g>
 <!-- port&#45;&gt;fusb -->

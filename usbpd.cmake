@@ -1,3 +1,5 @@
+option(USBPD_ENABLE_FUSB302B "Build the bundled FUSB302B core and adapter" ON)
+
 # Attach the common C++ policy and the NXP backend to an existing firmware target.
 # Invoke usbpd_attach(target esp32s3|stm32). The target links the board's HAL and RTOS.
 function(usbpd_attach target platform)
@@ -26,7 +28,13 @@ function(usbpd_attach target platform)
     target_compile_definitions(${target} PUBLIC
         "PD_CONFIG_TARGET_${platform_define}=1" SDK_OS_FREE_RTOS=1 USBPD_PORT_POLLING=1)
 
-    if(USBPD_FUSB302_CORE_DIR OR USBPD_FUSB302_CONFIG_DIR)
+    if(USBPD_ENABLE_FUSB302B)
+        if(NOT USBPD_FUSB302_CORE_DIR)
+            set(USBPD_FUSB302_CORE_DIR "${root}/vendor/onsemi/core")
+        endif()
+        if(NOT USBPD_FUSB302_CONFIG_DIR)
+            set(USBPD_FUSB302_CONFIG_DIR "${root}/vendor/onsemi/config")
+        endif()
         if(NOT EXISTS "${USBPD_FUSB302_CORE_DIR}/core.h" OR
            NOT EXISTS "${USBPD_FUSB302_CONFIG_DIR}/vendor_info.h" OR
            NOT EXISTS "${USBPD_FUSB302_CONFIG_DIR}/FSCTypes.h")

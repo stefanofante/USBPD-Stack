@@ -34,24 +34,23 @@ On Arduino, the C++ backend advances the cooperative clock from `poll()`
 and during bounded SDK message waits. The standalone sample runs on
 ESP32-S3 via PlatformIO. The raw C SDK entry points remain available.
 
-## Optional local FUSB302B core
+## FUSB302B core
 
-The public checkout includes the independent C++ adapter under
-`include/usbpd/fusb302*.hpp` and `src/fusb302*.cpp`. Build it with a local
-FUSB302B v4.1.2-compatible core that implements the managed VDM callbacks,
-payload-bearing Enter Mode and the SVID-aware DisplayPort transmit API
-declared by the adapter. Use the board's corresponding `FSCTypes.h` and
-`vendor_info.h`. The unmodified v4.1.2 download needs these VDM extensions
-to support the shared mode engine.
+The core is under `vendor/onsemi/core` and the example configuration is under
+`vendor/onsemi/config`. The bundled v4.1.2 core includes the VDM extensions
+used by the C++ adapter. The Arduino example and `usbpd_attach()` build it by
+default. Board firmware using PlatformIO can add
+`pre:vendor/onsemi/platformio.py` to `extra_scripts`. Set
+`custom_usbpd_root` to the library checkout path when the library is a
+submodule, and `custom_usbpd_fusb302_config` to the board configuration path.
+Select the board's FUSB302 power role with `FSC_HAVE_SNK` or `FSC_HAVE_SRC`.
+Define `USBPD_PORTABLE_FUSB_HAL=1` when the firmware supplies the C++ HAL
+callbacks.
 
-For CMake, define `USBPD_FUSB302_CORE_DIR` and
-`USBPD_FUSB302_CONFIG_DIR` before `usbpd_attach()`. The Arduino example
-takes the same paths from environment variables. The optional target builds
-both controllers and probes them at runtime. Select only the addresses
-actually routed to that connector.
-
-The onsemi software terms govern the separately acquired vendor core.
-[onsemi standard terms, §8](https://www.onsemi.com/site/pdf/ONSEMI_T%26C.pdf)
+For CMake, `USBPD_ENABLE_FUSB302B=OFF` selects a PTN5110-only build.
+`USBPD_FUSB302_CORE_DIR` and `USBPD_FUSB302_CONFIG_DIR` override the bundled
+paths when needed. The Arduino example reads the same overrides from the
+environment. [onsemi standard terms, §8](https://www.onsemi.com/site/pdf/ONSEMI_T%26C.pdf)
 
 ## Mode backends
 

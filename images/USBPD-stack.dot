@@ -10,7 +10,7 @@ digraph USBPD {
   app [label="Firmware application (C++)"];
   port [label="usbpd::Port\nVerify chip identity, start and poll one backend", fillcolor="#236178"];
   modes [label="Shared C++ Alternate Mode policy\nDisplayPort · Thunderbolt 3 · VirtualLink · HDMI/MHL profiles\nExclusive connector reservation and VDM state"];
-  fusb [label="FUSB302B path\nLocal onsemi-compatible core\nFUSB302B registers, FIFO and INT_N"];
+  fusb [label="FUSB302B path\nBundled onsemi reference core\nFUSB302B registers, FIFO and INT_N"];
   ptn [label="PTN5110 path\nNXP MCUXpresso PD engine\nTCPCI registers and ALERT"];
   hal [label="MCU board adapters\nArduino · ESP32-S3 (ESP-IDF) · STM32Cube + FreeRTOS"];
   connector [label="USB Type-C connector\nCC / VBUS control · external mux or PHY for an Alt Mode"];

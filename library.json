@@ -1,14 +1,15 @@
 {
     "name": "usbpd-stack",
     "version": "0.1.0",
-    "description": "C++ USB Power Delivery port, shared Alternate Modes and NXP PTN5110 backend.",
+    "description": "C++ USB Power Delivery port, shared Alternate Modes and PTN5110/FUSB302B backends.",
     "keywords": [
         "usb",
         "usb-c",
         "power-delivery",
-        "ptn5110"
+        "ptn5110",
+        "fusb302b"
     ],
-    "license": "BSD-3-Clause AND MIT",
+    "license": "BSD-3-Clause AND MIT AND LicenseRef-onsemi",
     "frameworks": [
         "arduino",
         "espidf",
