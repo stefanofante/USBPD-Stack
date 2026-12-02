@@ -54,34 +54,38 @@ pd_status_t PDPTN5110_HalInit(pd_handle pdHandle)
 {
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
     uint16_t blockdata        = 0xFFFFU;
-    uint8_t count             = 0U;
-
-    /* Wait tcpc initialization */
-    while (Reg_BusReadByteField(pdInstance, power_status, TCPC_POWER_STATUS_TCPC_INITIALIZATION_STATUS_MASK) != 0U)
+    uint8_t powerStatus = 0U;
+    for (unsigned attempt = 0;; ++attempt)
     {
-        if (count++ > 200U)
-        {
+        if (Reg_BusReadBlock(pdInstance, power_status, 1, &powerStatus) != kStatus_PD_Success)
             return kStatus_PD_Error;
-        }
+        if ((powerStatus & TCPC_POWER_STATUS_TCPC_INITIALIZATION_STATUS_MASK) == 0U)
+            break;
+        if (attempt == 200U)
+            return kStatus_PD_Error;
         PD_WaitUsec(1000);
     }
 
-    /* Disable I2C clock stretching. */
-    Reg_BusWriteByte(pdInstance, tcpc_control, 0x00U);
-
-    /* Read tcpc identification information to local buffer */
-    if ((Reg_BusReadBlock(pdInstance, product_id, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.product_id) !=
-         kStatus_PD_Success) ||
-        (pdInstance->tcpcRegCache.GLOBAL.product_id != PRODUCT_ID_PTN5110))
-    {
+    /* A raw SDK user can reach this path without the C++ identification probe. */
+    uint8_t identity[4];
+    if (Reg_BusReadBlock(pdInstance, vendor_id, sizeof(identity), identity) != kStatus_PD_Success ||
+        USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(identity) != 0x1FC9U ||
+        USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(identity + 2U) != PRODUCT_ID_PTN5110)
         return kStatus_PD_Error;
-    }
-    (void)Reg_BusReadBlock(pdInstance, vendor_id, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.vendor_id);
-    (void)Reg_BusReadBlock(pdInstance, device_id, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.device_id);
-    (void)Reg_BusReadBlock(pdInstance, usbtypec_rev, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.usbtypec_rev);
-    (void)Reg_BusReadBlock(pdInstance, usbpd_rev_ver, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.usbpd_rev_ver);
-    (void)Reg_BusReadBlock(pdInstance, pd_interface_rev, 2,
-                           (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.pd_interface_rev);
+    pdInstance->tcpcRegCache.GLOBAL.vendor_id = USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(identity);
+    pdInstance->tcpcRegCache.GLOBAL.product_id = USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(identity + 2U);
+
+    uint8_t stretch = 0U;
+    if (Reg_BusWriteBlock(pdInstance, &stretch, 1, tcpc_control) != kStatus_PD_Success ||
+        Reg_BusReadBlock(pdInstance, device_id, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.device_id) !=
+            kStatus_PD_Success ||
+        Reg_BusReadBlock(pdInstance, usbtypec_rev, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.usbtypec_rev) !=
+            kStatus_PD_Success ||
+        Reg_BusReadBlock(pdInstance, usbpd_rev_ver, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.usbpd_rev_ver) !=
+            kStatus_PD_Success ||
+        Reg_BusReadBlock(pdInstance, pd_interface_rev, 2, (uint8_t *)&pdInstance->tcpcRegCache.GLOBAL.pd_interface_rev) !=
+            kStatus_PD_Success)
+        return kStatus_PD_Error;
 
     /*  Enable and clear all interrupt */
     if (Reg_CacheRead(pdInstance, GLOBAL, pd_interface_rev) >= PD_INTERFACE_REV2VER1)
@@ -390,37 +394,34 @@ void PDPTN5110_ControlVbusMonitorAndDetect(pd_instance_t *pdInstance, uint8_t en
  *                        set->enSNK1: 1 - enable Vbus sink.
  *                                     0 - disable Vbus sink.
  *
- * @return None.
+ * @return Success only if the commands for the requested power path reached the TCPC.
  */
-void PDPTN5110_ControlVbusSourceOrSink(pd_instance_t *pdInstance, pd_ptn5110_ctrl_pin_t *set)
+pd_status_t PDPTN5110_ControlVbusSourceOrSink(pd_instance_t *pdInstance, const pd_ptn5110_ctrl_pin_t *set)
 {
-    /* Only the PD task writes the power path. I2C must run with interrupts enabled. */
-    if (set->enSRC != 0U)
+    if (set == NULL || (set->enSRC != 0U && set->enSNK1 != 0U))
     {
-        /* Enable auto discharge when sourcing or sinking Vbus(attached) */
-        PDPTN5110_ConnectControlAutoDischarge(pdInstance, 1);
-        if ((Reg_CacheRead(pdInstance, STATUS, power_status) & TCPC_POWER_STATUS_SINKING_VBUS_MASK) != 0U)
-        {
-            Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_DISABLESINKVBUS);
-        }
-        Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_SOURCEVBUSDEFAULTVOLTAGE);
+        return kStatus_PD_Error;
     }
-    else if (set->enSNK1 != 0U)
+    if (set->enSRC == 0U && set->enSNK1 == 0U)
     {
-        /* Enable auto discharge when sourcing or sinking Vbus(attached) */
-        PDPTN5110_ConnectControlAutoDischarge(pdInstance, 1);
-        if ((Reg_CacheRead(pdInstance, STATUS, power_status) & TCPC_POWER_STATUS_SOURCING_VBUS_MASK) != 0U)
-        {
-            Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_DISABLESOURCEVBUS);
-        }
-        Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_SINKVBUS);
-    }
-    else
-    {
-        Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_DISABLESOURCEVBUS);
-        Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_DISABLESINKVBUS);
+        uint8_t offSource = TCPC_DISABLESOURCEVBUS;
+        uint8_t offSink = TCPC_DISABLESINKVBUS;
+        const pd_status_t sourceResult = Reg_BusWriteBlock(pdInstance, &offSource, 1, command);
+        const pd_status_t sinkResult = Reg_BusWriteBlock(pdInstance, &offSink, 1, command);
+        return sourceResult == kStatus_PD_Success ? sinkResult : sourceResult;
     }
 
+    /* Turn off the opposite direction before enabling the requested path. */
+    uint8_t disable = set->enSRC ? TCPC_DISABLESINKVBUS : TCPC_DISABLESOURCEVBUS;
+    uint8_t enable = set->enSRC ? TCPC_SOURCEVBUSDEFAULTVOLTAGE : TCPC_SINKVBUS;
+    pd_status_t result = Reg_BusWriteBlock(pdInstance, &disable, 1, command);
+    if (result != kStatus_PD_Success)
+    {
+        return result;
+    }
+
+    PDPTN5110_ConnectControlAutoDischarge(pdInstance, 1);
+    return Reg_BusWriteBlock(pdInstance, &enable, 1, command);
 }
 
 #if defined(PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE) && (PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE)

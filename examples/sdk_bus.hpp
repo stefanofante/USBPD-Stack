@@ -14,6 +14,10 @@
 class SampleBus final : public usbpd::RegisterReader
 {
   public:
+    SampleBus() = default;
+    SampleBus(const SampleBus&) = delete;
+    SampleBus& operator=(const SampleBus&) = delete;
+
     /**
      * @brief Acquire a reference to the configured MCU I2C bus.
      * @param instance MCU-side bus index.

@@ -79,6 +79,8 @@ class Fusb302Modes : public AlternateModePolicy
      * @return True when the common C++ policy owns the application's VDM callbacks.
      */
     bool bind(Port_t& port, Identity identity = {});
+    /** @brief Release the mode route and detach callbacks before the native port is destroyed. */
+    void unbind();
     /** @brief Poll the standalone policy and reset it when the contract or data role changes. */
     void poll();
     /** @brief Check whether an explicit contract is available and outside Hard Reset. */
@@ -100,6 +102,8 @@ class Fusb302Modes : public AlternateModePolicy
     bool resetPending_ = false; ///< Defers Hard Reset until the callback has unwound.
 
   private:
+    struct NativeCallbacks; ///< C callback entry points bound to this mode policy.
+
     Identity identity_{}; ///< USB PD responder identity supplied by the board.
     bool connected_ = false; ///< Previous explicit contract.
     bool dfp_ = false; ///< Previous data role on that contract.

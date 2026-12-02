@@ -15,7 +15,7 @@
         "espidf",
         "stm32cube"
     ],
-    "platforms": "*",
+    "platforms": ["espressif32", "ststm32"],
     "build": {
         "srcDir": ".",
         "includeDir": "include",
@@ -24,7 +24,8 @@
             "+<src/>",
             "+<support/src/>",
             "+<port/src/>",
-            "+<third_party/nxp_pd/src/>"
+            "+<third_party/nxp_pd/src/>",
+            "-<third_party/nxp_pd/src/alt_mode/>"
         ],
         "flags": [
             "-Iinclude/phy_interface",

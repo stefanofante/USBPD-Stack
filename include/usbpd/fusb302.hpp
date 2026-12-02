@@ -42,6 +42,11 @@ class Fusb302 final : public Controller
                      Fusb302Modes* generic = nullptr)
         : binding_(binding), hal_(hal), generic_(generic) {}
 
+    /** @brief Disable the controller before releasing its HAL binding. */
+    ~Fusb302() override;
+    Fusb302(const Fusb302&) = delete;
+    Fusb302& operator=(const Fusb302&) = delete;
+
     /** @copydoc Controller::start */
     bool start(Identity identity) override;
     /** @copydoc Controller::poll */
@@ -52,6 +57,9 @@ class Fusb302 final : public Controller
     AlternateModePolicy* modes() override { return modes_; }
 
   private:
+    /** @brief Restore idle software and hardware state after start failure or destruction. */
+    void stop(bool initialized);
+
     const Fusb302Binding binding_; ///< Optional mode policy binding for this connector.
     Fusb302Hal* const hal_; ///< Optional board callback binding.
     Fusb302Modes* const generic_; ///< Optional mode policy for firmware without an application SVID.

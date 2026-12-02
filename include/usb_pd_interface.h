@@ -505,6 +505,13 @@ void PD_StackSetEvent(pd_instance_t *pdInstance, uint32_t event);
  * @param[in,out] param Command-specific parameter
  * @return kStatus_PD_Success on success, error code otherwise
  */
+/**
+ * @brief Sample the active-low PHY alert input in the port task.
+ * @param pdInstance Initialized PD port with a GPIO alert handle.
+ * @return True when the PHY needs service.
+ */
+bool PD_HasPhyAlert(pd_instance_t *pdInstance);
+
 pd_status_t PD_PhyControl(pd_instance_t *pdInstance, pd_phy_control_t control, void *param);
 
 /**

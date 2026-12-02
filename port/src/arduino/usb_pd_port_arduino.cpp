@@ -33,15 +33,9 @@ static pd_instance_t *s_registeredInstances[PD_CONFIG_MAX_PORT];
 static uint32_t s_lastTickMicros;
 static bool s_clockStarted; ///< The cooperative timer has at least one registered port.
 
-/**
- * @brief Create a snapshot of registered instances for safe iteration
- *
- * @param[out] out Destination array (must be PD_CONFIG_MAX_PORT elements)
- */
-static void SnapshotInstances(pd_instance_t **out)
-{
-    memcpy(out, s_registeredInstances, sizeof(s_registeredInstances));
-}
+static pd_instance_t *s_ticking[PD_CONFIG_MAX_PORT]; ///< References pinned for the current tick.
+static bool s_tickInProgress; ///< Only one task may advance the cooperative clock.
+
 }
 
 extern "C" {
@@ -52,7 +46,7 @@ extern "C" {
  * @param[in] instance Pointer to the PD instance to register
  *
  * @details Adds the instance to the internal registry and initializes the
- *          micros() timestamp for cooperative scheduling. Uses noInterrupts()
+ *          micros() timestamp for cooperative scheduling. Uses PD_PortArduino_EnterCritical()
  *          for thread safety.
  *
  * @note If this is the first instance, s_lastTickMicros is initialized to
@@ -65,12 +59,12 @@ void PD_PortArduino_RegisterInstance(pd_instance_t *instance)
         return;
     }
 
-    noInterrupts();
+    PD_PortArduino_EnterCritical();
     for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
     {
         if (s_registeredInstances[i] == instance)
         {
-            interrupts();
+            PD_PortArduino_ExitCritical();
             return;
         }
     }
@@ -88,7 +82,7 @@ void PD_PortArduino_RegisterInstance(pd_instance_t *instance)
             break;
         }
     }
-    interrupts();
+    PD_PortArduino_ExitCritical();
 }
 
 /**
@@ -99,7 +93,7 @@ void PD_PortArduino_RegisterInstance(pd_instance_t *instance)
  * @details Removes the instance from the registry. If no instances remain,
  *          resets s_lastTickMicros to 0 to stop PD_PortArduino_TaskTick().
  *
- * @note Uses noInterrupts() to prevent race conditions during unregistration.
+ * @note Uses PD_PortArduino_EnterCritical() to prevent race conditions during unregistration.
  */
 void PD_PortArduino_UnregisterInstance(pd_instance_t *instance)
 {
@@ -110,7 +104,7 @@ void PD_PortArduino_UnregisterInstance(pd_instance_t *instance)
 
     bool anyInstance = false;
 
-    noInterrupts();
+    PD_PortArduino_EnterCritical();
     for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
     {
         if (s_registeredInstances[i] == instance)
@@ -127,7 +121,16 @@ void PD_PortArduino_UnregisterInstance(pd_instance_t *instance)
     {
         s_clockStarted = false;
     }
-    interrupts();
+    for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
+    {
+        while (s_ticking[i] == instance)
+        {
+            PD_PortArduino_ExitCritical();
+            yield();
+            PD_PortArduino_EnterCritical();
+        }
+    }
+    PD_PortArduino_ExitCritical();
 }
 
 /**
@@ -144,41 +147,41 @@ void PD_PortArduino_UnregisterInstance(pd_instance_t *instance)
  */
 void PD_PortArduino_TaskTick(void)
 {
-    if (!s_clockStarted)
+    PD_PortArduino_EnterCritical();
+    if (!s_clockStarted || s_tickInProgress)
     {
+        PD_PortArduino_ExitCritical();
         return;
     }
 
-    uint32_t now      = micros();
-    uint32_t elapsed  = static_cast<uint32_t>(now - s_lastTickMicros);
-    if (elapsed < 1000U)
-    {
-        return;
-    }
-
+    const uint32_t elapsed = static_cast<uint32_t>(micros() - s_lastTickMicros);
     uint32_t tickBudget = elapsed / 1000U;
-    if (tickBudget > 8U)
+    if (tickBudget == 0U)
     {
-        tickBudget = 8U; /* Keep catch-up bounded to avoid starving loop() */
+        PD_PortArduino_ExitCritical();
+        return;
     }
+    if (tickBudget > 8U)
+        tickBudget = 8U;
 
     s_lastTickMicros += tickBudget * 1000U;
-
-    pd_instance_t *snapshot[PD_CONFIG_MAX_PORT] = {};
-    noInterrupts();
-    SnapshotInstances(snapshot);
-    interrupts();
+    s_tickInProgress = true;
+    memcpy(s_ticking, s_registeredInstances, sizeof(s_ticking));
+    PD_PortArduino_ExitCritical();
 
     while (tickBudget-- > 0U)
     {
-        for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
+        for (auto *instance : s_ticking)
         {
-            if (snapshot[i] != NULL)
-            {
-                PD_TimerIsrFunction((pd_handle)snapshot[i]);
-            }
+            if (instance != nullptr)
+                PD_TimerIsrFunction((pd_handle)instance);
         }
     }
+
+    PD_PortArduino_EnterCritical();
+    memset(s_ticking, 0, sizeof(s_ticking));
+    s_tickInProgress = false;
+    PD_PortArduino_ExitCritical();
 }
 
 /**

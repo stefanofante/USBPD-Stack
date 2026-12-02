@@ -60,16 +60,16 @@ typedef struct _pd_phy_stm32_config
  *
  * @param[in] instance Pointer to the PD instance to register
  *
- * @note Starts the 1ms FreeRTOS timer if this is the first active instance
+ * @return True if the instance was registered with the 1 ms FreeRTOS timer.
  */
-void PD_PortStm32_RegisterInstance(pd_instance_t *instance);
+bool PD_PortStm32_RegisterInstance(pd_instance_t *instance);
 
 /**
  * @brief Unregister a PD instance from the STM32 port layer
  *
  * @param[in] instance Pointer to the PD instance to unregister
  *
- * @note Stops the FreeRTOS timer when the last instance is unregistered
+ * @details Waits in task context for an in-flight timer callback to finish.
  */
 void PD_PortStm32_UnregisterInstance(pd_instance_t *instance);
 

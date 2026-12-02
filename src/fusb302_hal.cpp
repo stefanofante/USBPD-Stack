@@ -35,8 +35,8 @@ FSC_BOOL platform_i2c_write(FSC_U8 address, FSC_U8 registerLength, FSC_U8 count,
 }
 
 FSC_BOOL platform_get_device_irq_state(FSC_U8) { return board && board->interruptAsserted(); }
-void platform_delay_10us(FSC_U32 units) { board->delayUs(units * 10u); }
-void platform_delay(FSC_U32 units) { board->delayUs(units); }
+void platform_delay_10us(FSC_U32 units) { if (board) board->delayUs(units * 10u); }
+void platform_delay(FSC_U32 units) { if (board) board->delayUs(units); }
 FSC_U32 platform_get_system_time(void) { return board ? board->milliseconds() : 0; }
 
 FSC_U32 platform_get_log_time(void)
@@ -45,17 +45,18 @@ FSC_U32 platform_get_log_time(void)
     return ((now / 1000u) << 16) | ((now % 1000u) * 10u);
 }
 
-void platform_set_vconn(FSC_U8, FSC_BOOL enable) { board->vconn(enable); }
-void platform_set_vbus_discharge(FSC_U8, FSC_BOOL enable) { board->discharge(enable); }
+void platform_set_vconn(FSC_U8, FSC_BOOL enable) { if (board) board->vconn(enable); }
+void platform_set_vbus_discharge(FSC_U8, FSC_BOOL enable) { if (board) board->discharge(enable); }
 void platform_set_vbus_lvl_enable(FSC_U8, VBUS_LVL level, FSC_BOOL enable, FSC_BOOL)
 {
-    if (level == VBUS_LVL_5V)
+    // The core uses ALL when detaching or entering error recovery.
+    if (board && (level == VBUS_LVL_5V || (level == VBUS_LVL_ALL && !enable)))
         board->source5v(enable);
 }
 
 FSC_BOOL platform_get_vbus_lvl_enable(FSC_U8, VBUS_LVL level)
 {
-    return level == VBUS_LVL_5V && board->source5vEnabled();
+    return board && level == VBUS_LVL_5V && board->source5vEnabled();
 }
 
 void platform_set_pps_voltage(FSC_U8, FSC_U32) {}

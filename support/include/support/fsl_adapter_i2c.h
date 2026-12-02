@@ -24,7 +24,9 @@
 typedef enum _hal_i2c_status
 {
     kStatus_HAL_I2cSuccess = 0,  /**< Operation succeeded */
-    kStatus_HAL_I2cError,        /**< Operation failed */
+    kStatus_HAL_I2cError,        /**< Invalid transfer or another non-recoverable error */
+    kStatus_HAL_I2cNack,         /**< No acknowledgement from the addressed device */
+    kStatus_HAL_I2cBusError,     /**< Timeout or bus condition eligible for recovery */
 } hal_i2c_status_t;
 
 

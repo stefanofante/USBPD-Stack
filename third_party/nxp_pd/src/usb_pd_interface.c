@@ -55,6 +55,14 @@
 #include "port/stm32/usb_pd_port_stm32.h"
 #endif
 
+#if !defined(USBPD_PORT_POLLING)
+#if PD_CONFIG_TARGET_ESP32S3
+#include "freertos/timers.h"
+#elif PD_CONFIG_TARGET_STM32
+#include "timers.h"
+#endif
+#endif
+
 /*******************************************************************************
  * Definitions
  ******************************************************************************/
@@ -201,6 +209,13 @@ void PD_StackSetEvent(pd_instance_t *pdInstance, uint32_t event)
 #endif
 }
 
+bool PD_HasPhyAlert(pd_instance_t *pdInstance)
+{
+    uint8_t level = 1U;
+    return HAL_GpioGetInput(pdInstance->gpioAlertHandle, &level) == kStatus_HAL_GpioSuccess &&
+           level == 0U;
+}
+
 /**
  * @brief Control physical layer operations
  *
@@ -215,16 +230,22 @@ void PD_StackSetEvent(pd_instance_t *pdInstance, uint32_t event)
  */
 pd_status_t PD_PhyControl(pd_instance_t *pdInstance, pd_phy_control_t control, void *param)
 {
-    uint8_t enable        = 1;
     uint32_t taskEventSet = 0;
 
     (void)OSA_EventGet(pdInstance->taskEventHandle, PD_TASK_EVENT_PHY_STATE_CHAGNE, &taskEventSet);
 
-    if ((control == PD_PHY_UPDATE_STATE) || (taskEventSet != 0U))
+    bool service = control == PD_PHY_UPDATE_STATE || taskEventSet != 0U;
+#if defined(USBPD_PORT_POLLING)
+    service |= PD_HasPhyAlert(pdInstance);
+#endif
+    if (service)
     {
         (void)OSA_EventClear(pdInstance->taskEventHandle, PD_TASK_EVENT_PHY_STATE_CHAGNE);
         (void)pdInstance->phyInterface->pdPhyControl(pdInstance, PD_PHY_UPDATE_STATE, NULL);
+#if !defined(USBPD_PORT_POLLING)
+        uint8_t enable = 1U;
         (void)pdInstance->phyInterface->pdPhyControl(pdInstance, PD_PHY_CONTROL_ALERT_INTERRUPT, &enable);
+#endif
 #if (defined(__DSC__) && defined(__CW__))
         if (pdInstance->pdSetEvent != 0U)
         {
@@ -273,8 +294,15 @@ pd_status_t PD_InstanceInit(pd_handle *pdHandle,
                             void *callbackParam,
                             pd_instance_config_t *config)
 {
+    if (pdHandle == NULL)
+        return kStatus_PD_Error;
+    *pdHandle = NULL;
+    if (config == NULL || config->phyConfig == NULL ||
+        (config->deviceType == (uint8_t)kDeviceType_NormalPowerPort &&
+         (config->portConfig == NULL || callbackFunctions == NULL)))
+        return kStatus_PD_Error;
+
     pd_instance_t *pdInstance;
-    uint8_t enable = 1;
 #if (defined PD_CONFIG_COMMON_TASK) && (PD_CONFIG_COMMON_TASK)
     uint8_t index;
 #endif
@@ -372,13 +400,21 @@ pd_status_t PD_InstanceInit(pd_handle *pdHandle,
 
     PD_StackSetEvent(pdInstance, PD_TASK_EVENT_RESET_CONFIGURE);
 
-#if defined(PD_CONFIG_TARGET_ESP32S3) && (PD_CONFIG_TARGET_ESP32S3)
-    PD_PortEsp32S3_RegisterInstance(pdInstance);
-#elif defined(PD_CONFIG_TARGET_ARDUINO) && (PD_CONFIG_TARGET_ARDUINO)
+    bool registered = true;
+#if PD_CONFIG_TARGET_ESP32S3
+    registered = PD_PortEsp32S3_RegisterInstance(pdInstance);
+#elif PD_CONFIG_TARGET_ARDUINO
     PD_PortArduino_RegisterInstance(pdInstance);
-#elif defined(PD_CONFIG_TARGET_STM32) && (PD_CONFIG_TARGET_STM32)
-    PD_PortStm32_RegisterInstance(pdInstance);
+#elif PD_CONFIG_TARGET_STM32
+    registered = PD_PortStm32_RegisterInstance(pdInstance);
 #endif
+    if (!registered)
+    {
+        (void)pdInstance->phyInterface->pdPhyDeinit(pdInstance);
+        (void)OSA_EventDestroy(pdInstance->taskEventHandle);
+        PD_ReleaseInstance(pdInstance);
+        return kStatus_PD_Error;
+    }
 
 #if ((defined PD_CONFIG_ALT_MODE_SUPPORT) && (PD_CONFIG_ALT_MODE_SUPPORT))
     /* Initialize alt mode */
@@ -399,10 +435,45 @@ pd_status_t PD_InstanceInit(pd_handle *pdHandle,
 
     /* Enable alert pin interrupt. HAL_GpioSetTriggerMode will trigger ALERT interrupt.
        It should be called after pdInstance is assigned or ALERT IRQ function always is entered. */
+#if !defined(USBPD_PORT_POLLING)
+    uint8_t enable = 1U;
     (void)pdInstance->phyInterface->pdPhyControl(pdInstance, PD_PHY_CONTROL_ALERT_INTERRUPT, &enable);
+#endif
 
     return kStatus_PD_Success;
 }
+
+#if !defined(USBPD_PORT_POLLING) && (PD_CONFIG_TARGET_ESP32S3 || PD_CONFIG_TARGET_STM32)
+/**
+ * @brief Acknowledge that events queued by the GPIO ISR have reached the timer daemon.
+ * @param done Semaphore belonging to the closing port task.
+ * @param ignored Unused timer-daemon argument.
+ */
+static void PD_DeferredEventsDone(void *done, uint32_t ignored)
+{
+    (void)ignored;
+    (void)xSemaphoreGive((SemaphoreHandle_t)done);
+}
+
+/**
+ * @brief Wait for the RTOS to consume deferred event-group writes before freeing the group.
+ */
+static void PD_DrainDeferredEvents(void)
+{
+#if INCLUDE_xTaskGetSchedulerState
+    if (xTaskGetSchedulerState() == taskSCHEDULER_NOT_STARTED)
+        return;
+#endif
+    StaticSemaphore_t storage;
+    const SemaphoreHandle_t done = xSemaphoreCreateBinaryStatic(&storage);
+    while (xTimerPendFunctionCall(PD_DeferredEventsDone, done, 0U, portMAX_DELAY) != pdPASS)
+    {
+        vTaskDelay(1);
+    }
+    (void)xSemaphoreTake(done, portMAX_DELAY);
+    vSemaphoreDelete(done);
+}
+#endif
 
 /**
  * @brief Deinitialize PD stack instance
@@ -432,6 +503,9 @@ pd_status_t PD_InstanceDeinit(pd_handle pdHandle)
 #endif
 
     const pd_status_t status = pdInstance->phyInterface->pdPhyDeinit(pdInstance);
+#if !defined(USBPD_PORT_POLLING) && (PD_CONFIG_TARGET_ESP32S3 || PD_CONFIG_TARGET_STM32)
+    PD_DrainDeferredEvents();
+#endif
     (void)OSA_EventDestroy(pdInstance->taskEventHandle);
     PD_ReleaseInstance(pdInstance);
 

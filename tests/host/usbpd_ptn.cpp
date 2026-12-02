@@ -60,9 +60,15 @@ void ack(usbpd::Ptn5110& port, uint8_t command, uint32_t* words = nullptr, uint8
     assert(commands == previous + 1 && staged.vdmHeader.bitFields.command == command);
     pd_svdm_command_result_t result{};
     result.vdmHeader = staged.vdmHeader;
+    result.vdoSop = staged.vdmSop;
     result.vdmCommand = command;
     result.vdoCount = count;
     result.vdoData = words;
+    const auto previousPhase = port.getDisplayPortState();
+    auto stale = result;
+    stale.vdmHeader.bitFields.SVID ^= 1U;
+    callback(context, PD_DPM_STRUCTURED_VDM_SUCCESS, &stale);
+    assert(port.getDisplayPortState() == previousPhase);
     callback(context, PD_DPM_STRUCTURED_VDM_SUCCESS, &result);
 }
 }

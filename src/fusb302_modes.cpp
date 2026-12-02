@@ -9,6 +9,7 @@
 extern "C"
 {
 #include "core.h"
+#include "PDPolicy.h"
 }
 
 namespace
@@ -126,37 +127,72 @@ bool Fusb302Modes::supportsMode(AlternateMode mode) const
 }
 
 
-bool Fusb302Modes::bind(Port_t& port, Identity identity)
+/** @brief Dispatch native C callbacks only while a matching mode policy is installed. */
+struct Fusb302Modes::NativeCallbacks
 {
-    if (port.vdmm.app_context || port_)
-        return false;
+    /** @brief Return the installed policy, or nullptr after teardown. */
+    static Fusb302Modes* owner(Port_t* native)
+    {
+        return native ? static_cast<Fusb302Modes*>(native->vdmm.app_context) : nullptr;
+    }
 
-    port_ = &port;
-    identity_ = identity;
-    port.AutoModeEntryEnabled = FALSE;
-    port.svid_enable = port.mode_enable = modeSvids().count != 0;
-    port.vdmm.app_context = this;
-    port.vdmm.managed_mode = [](Port_t* native, FSC_U16 svid) -> FSC_BOOL {
-        return static_cast<Fusb302Modes*>(native->vdmm.app_context)->handlesAlternateSvid(svid);
-    };
-    port.vdmm.req_id_info = [](Port_t* native) {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
-        auto id = self.identity_;
+    /** @brief Check whether the common policy handles the received SVID. */
+    static FSC_BOOL managedMode(Port_t* native, FSC_U16 svid)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return FALSE;
+        }
+        return self->handlesAlternateSvid(svid);
+    }
+
+    /** @brief Build the port Identity response. */
+    static Identity reqIdInfo(Port_t* native)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            Identity unavailable{};
+            unavailable.nack = TRUE;
+            return unavailable;
+        }
+        auto id = self->identity_;
         id.nack = id.id_header.usb_vid == 0;
-        id.id_header.modal_op_supported = self.modeSvids().count != 0;
+        id.id_header.modal_op_supported = self->modeSvids().count != 0;
         return id;
-    };
-    port.vdmm.req_svid_info = [](Port_t* native) {
-        const auto page = static_cast<Fusb302Modes*>(native->vdmm.app_context)->modeSvids();
+    }
+
+    /** @brief Copy the advertised SVIDs into the native response. */
+    static SvidInfo reqSvidInfo(Port_t* native)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            SvidInfo unavailable{};
+            unavailable.nack = TRUE;
+            return unavailable;
+        }
+        const auto page = self->modeSvids();
         SvidInfo reply{};
         reply.num_svids = page.count;
         reply.nack = page.count == 0;
         for (unsigned i = 0; i < page.count; ++i)
             reply.svids[i] = page.svids[i];
         return reply;
-    };
-    port.vdmm.req_modes_info = [](Port_t* native, FSC_U16 svid) {
-        const auto page = static_cast<Fusb302Modes*>(native->vdmm.app_context)->modeObjects(svid);
+    }
+
+    /** @brief Copy the advertised Mode VDOs into the native response. */
+    static ModesInfo reqModesInfo(Port_t* native, FSC_U16 svid)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            ModesInfo unavailable{};
+            unavailable.nack = TRUE;
+            return unavailable;
+        }
+        const auto page = self->modeObjects(svid);
         ModesInfo reply{};
         reply.svid = svid;
         reply.num_modes = page.count;
@@ -164,8 +200,16 @@ bool Fusb302Modes::bind(Port_t& port, Identity identity)
         for (unsigned i = 0; i < page.count; ++i)
             reply.modes[i] = page.words[i];
         return reply;
-    };
-    port.vdmm.inform_id = [](Port_t* native, FSC_BOOL success, SopType sop, Identity id) {
+    }
+
+    /** @brief Normalize a completed Identity exchange. */
+    static void informId(Port_t* native, FSC_BOOL success, SopType sop, Identity id)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return;
+        }
         const ModeIdentity identity{
             bool(id.id_header.modal_op_supported),
             id.id_header.product_type_ufp == PASSIVE_CABLE,
@@ -174,72 +218,184 @@ bool Fusb302Modes::bind(Port_t& port, Identity identity)
             bool(id.cable_vdo.sop2_presence),
             uint8_t(id.cable_vdo.usb_ss_supp)
         };
-        static_cast<Fusb302Modes*>(native->vdmm.app_context)->modeIdentity(
+        self->modeIdentity(
             success, static_cast<ModeSop>(sop), identity);
-    };
-    port.vdmm.inform_svids = [](Port_t* native, FSC_BOOL success, SopType sop, SvidInfo info) {
+    }
+
+    /** @brief Normalize a completed Discover SVIDs exchange. */
+    static void informSvids(Port_t* native, FSC_BOOL success, SopType sop, SvidInfo info)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return;
+        }
         ModeSvids page{};
         for (unsigned i = 0; i < info.num_svids && i < MAX_NUM_SVIDS; ++i)
             page.svids[page.count++] = info.svids[i];
-        static_cast<Fusb302Modes*>(native->vdmm.app_context)->modeSvidResult(
+        self->modeSvidResult(
             success, static_cast<ModeSop>(sop), page);
-    };
-    port.vdmm.inform_modes = [](Port_t* native, FSC_BOOL success, SopType sop, ModesInfo info) {
+    }
+
+    /** @brief Normalize a completed Discover Modes exchange. */
+    static void informModes(Port_t* native, FSC_BOOL success, SopType sop, ModesInfo info)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return;
+        }
         ModeObjects page{};
         page.svid = info.svid;
         for (unsigned i = 0; i < info.num_modes && i < NUM_VDM_MODES; ++i)
             page.words[page.count++] = info.modes[i];
-        static_cast<Fusb302Modes*>(native->vdmm.app_context)->modeObjectsResult(
+        self->modeObjectsResult(
             success, static_cast<ModeSop>(sop), page);
-    };
-    port.vdmm.req_mode_entry = [](Port_t* native, FSC_U16 svid, FSC_U32 index) -> FSC_BOOL {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
-        return svid == DP_SID || svid == VLINK_SID ? self.onDisplayPortEntry(index, svid) :
-                                                    self.onAlternateEntry(svid, index, {});
-    };
-    port.vdmm.req_mode_entry_with_vdo = [](Port_t* native, FSC_U16 svid, FSC_U8 index,
-                                          FSC_U32 vdo) -> FSC_BOOL {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
-        return self.onAlternateEntry(svid, index, {vdo, true});
-    };
-    port.vdmm.req_mode_exit = [](Port_t* native, FSC_U16 svid, FSC_U32 index) -> FSC_BOOL {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
+    }
+
+    /** @brief Admit a header-only Enter Mode request. */
+    static FSC_BOOL reqModeEntry(Port_t* native, FSC_U16 svid, FSC_U32 index)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return FALSE;
+        }
+        return svid == DP_SID || svid == VLINK_SID ? self->onDisplayPortEntry(index, svid) :
+                                                    self->onAlternateEntry(svid, index, {});
+    }
+
+    /** @brief Admit Enter Mode with one payload word. */
+    static FSC_BOOL reqModeEntryWithVdo(Port_t* native, FSC_U16 svid, FSC_U8 index, FSC_U32 vdo)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return FALSE;
+        }
+        return self->onAlternateEntry(svid, index, {vdo, true});
+    }
+
+    /** @brief Match the wire SVID before processing a partner exit. */
+    static FSC_BOOL reqModeExit(Port_t* native, FSC_U16 svid, FSC_U32 index)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return FALSE;
+        }
         if (svid == DP_SID || svid == VLINK_SID)
         {
             const auto mode = svid == DP_SID ? AlternateMode::DisplayPort : AlternateMode::VirtualLink;
-            return self.alternateModeOwner() == mode && self.onDisplayPortExit(index);
+            return self->alternateModeOwner() == mode && self->onDisplayPortExit(index);
         }
-        return self.onAlternateExit(svid, index);
-    };
-    port.vdmm.enter_mode_result = [](Port_t* native, FSC_BOOL ack, FSC_U16 svid,
-                                    FSC_U32 index) -> FSC_BOOL {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
-        return svid == DP_SID || svid == VLINK_SID ? self.onDisplayPortModeResult(true, ack, index) :
-                                                    self.onAlternateModeResult(svid, index, true, ack);
-    };
-    port.vdmm.exit_mode_result = [](Port_t* native, FSC_BOOL ack, FSC_U16 svid, FSC_U32 index) {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
-        if (svid == DP_SID || svid == VLINK_SID)
-            self.onDisplayPortModeResult(false, ack, index);
-        else
-            self.onAlternateModeResult(svid, index, false, ack);
-    };
-    port.vdmm.displayport_vdm = [](Port_t* native, FSC_U32 header, FSC_U32 vdo, FSC_BOOL timeout) {
-        static_cast<Fusb302Modes*>(native->vdmm.app_context)->onDisplayPortVdm(header, vdo, timeout);
-    };
-    port.vdmm.mode_message_sent = [](Port_t* native, FSC_U16 svid, FSC_U8 command,
-                                    FSC_U8 index, FSC_BOOL success) {
-        auto& self = *static_cast<Fusb302Modes*>(native->vdmm.app_context);
+        return self->onAlternateExit(svid, index);
+    }
+
+    /** @brief Match the wire SVID before completing a local entry. */
+    static FSC_BOOL enterModeResult(Port_t* native, FSC_BOOL ack, FSC_U16 svid, FSC_U32 index)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return FALSE;
+        }
         if (svid == DP_SID || svid == VLINK_SID)
         {
             const auto mode = svid == DP_SID ? AlternateMode::DisplayPort : AlternateMode::VirtualLink;
-            if (self.alternateModeOwner() == mode)
-                self.onDisplayPortMessageSent(command, index, success);
+            return self->alternateModeOwner() == mode && self->onDisplayPortModeResult(true, ack, index);
+        }
+        return self->onAlternateModeResult(svid, index, true, ack);
+    }
+
+    /** @brief Match the wire SVID before completing a local exit. */
+    static void exitModeResult(Port_t* native, FSC_BOOL ack, FSC_U16 svid, FSC_U32 index)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return;
+        }
+        if (svid == DP_SID || svid == VLINK_SID)
+        {
+            const auto mode = svid == DP_SID ? AlternateMode::DisplayPort : AlternateMode::VirtualLink;
+            if (self->alternateModeOwner() == mode)
+                self->onDisplayPortModeResult(false, ack, index);
         }
         else
-            self.onAlternateMessageSent(svid, command, success);
-    };
+            self->onAlternateModeResult(svid, index, false, ack);
+    }
+
+    /** @brief Dispatch a validated DisplayPort VDM to the shared policy. */
+    static void displayportVdm(Port_t* native, FSC_U32 header, FSC_U32 vdo, FSC_BOOL timeout)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return;
+        }
+        self->onDisplayPortVdm(header, vdo, timeout);
+    }
+
+    /** @brief Report the completion of a mode response or Attention. */
+    static void modeMessageSent(Port_t* native, FSC_U16 svid, FSC_U8 command, FSC_U8 index, FSC_BOOL success)
+    {
+        auto* self = owner(native);
+        if (!self)
+        {
+            return;
+        }
+        if (svid == DP_SID || svid == VLINK_SID)
+        {
+            const auto mode = svid == DP_SID ? AlternateMode::DisplayPort : AlternateMode::VirtualLink;
+            if (self->alternateModeOwner() == mode)
+                self->onDisplayPortMessageSent(command, index, success);
+        }
+        else
+            self->onAlternateMessageSent(svid, command, success);
+    }
+};
+
+bool Fusb302Modes::bind(Port_t& port, Identity identity)
+{
+    if (port.vdmm.app_context || port_ || !transport_.now || !transport_.hardReset ||
+        !transport_.cableRetries || !transport_.discoverIdentity || !transport_.discoverSvids ||
+        !transport_.discoverModes || !transport_.enterMode || !transport_.enterModeWithoutVdo ||
+        !transport_.exitMode)
+        return false;
+
+    port_ = &port;
+    identity_ = identity;
+    port.AutoModeEntryEnabled = FALSE;
+    port.svid_enable = port.mode_enable = modeSvids().count != 0;
+    port.vdmm.app_context = this;
+    port.vdmm.managed_mode = &NativeCallbacks::managedMode;
+    port.vdmm.req_id_info = &NativeCallbacks::reqIdInfo;
+    port.vdmm.req_svid_info = &NativeCallbacks::reqSvidInfo;
+    port.vdmm.req_modes_info = &NativeCallbacks::reqModesInfo;
+    port.vdmm.inform_id = &NativeCallbacks::informId;
+    port.vdmm.inform_svids = &NativeCallbacks::informSvids;
+    port.vdmm.inform_modes = &NativeCallbacks::informModes;
+    port.vdmm.req_mode_entry = &NativeCallbacks::reqModeEntry;
+    port.vdmm.req_mode_entry_with_vdo = &NativeCallbacks::reqModeEntryWithVdo;
+    port.vdmm.req_mode_exit = &NativeCallbacks::reqModeExit;
+    port.vdmm.enter_mode_result = &NativeCallbacks::enterModeResult;
+    port.vdmm.exit_mode_result = &NativeCallbacks::exitModeResult;
+    port.vdmm.displayport_vdm = &NativeCallbacks::displayportVdm;
+    port.vdmm.mode_message_sent = &NativeCallbacks::modeMessageSent;
     return true;
+}
+
+void Fusb302Modes::unbind()
+{
+    if (!port_)
+        return;
+    resetModes();
+    InitializeVdmManager(port_);
+    port_ = nullptr;
+    connected_ = false;
+    dfp_ = false;
+    resetPending_ = false;
 }
 
 void Fusb302Modes::poll()

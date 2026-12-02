@@ -37,9 +37,10 @@ the stack to an existing CMake target. ESP32-S3 and STM32 FreeRTOS ports
 require a 1 kHz tick. For STM32, set the family macro `STM32F3xx`,
 `STM32F4xx` or `STM32H7xx` alongside the part and attach the Cube HAL and
 FreeRTOS headers. Pass initialized I²C and the ALERT configuration to
-`runUsbPdTask()`. Forward the HAL EXTI callback to
-`PD_PortStm32_DispatchExti(GPIO_Pin)`. Use an IRQ priority allowed to call
-FreeRTOS ISR APIs.
+`runUsbPdTask()`. The shipped profiles set `USBPD_PORT_POLLING` and sample
+the active-low ALERT pin directly in the PD task. Run that task at a 1 ms
+cadence. If you build the raw NXP event-driven profile, forward the HAL EXTI
+callback to `PD_PortStm32_DispatchExti(GPIO_Pin)` with a FreeRTOS-safe priority.
 
 On Arduino, the C++ backend advances the cooperative clock from `poll()`
 and during bounded SDK message waits. The standalone sample runs on

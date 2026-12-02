@@ -31,6 +31,10 @@ struct _hal_i2c_master_handle
 
 namespace
 {
+#if defined(ARDUINO_ARCH_ESP32)
+constexpr size_t kPdWireBuffer = 272; ///< TCPCI receive window plus register and metadata bytes.
+#endif
+
 /**
  * @brief I2C instance configuration
  */
@@ -194,7 +198,15 @@ hal_i2c_status_t HAL_I2cMasterInit(hal_i2c_master_handle_t *handle, const hal_i2
 
     storage->instance = instance;
 
+#if defined(ARDUINO_ARCH_ESP32)
+    if (wire->setBufferSize(kPdWireBuffer) != kPdWireBuffer || !wire->begin())
+    {
+        free(storage);
+        return kStatus_HAL_I2cError;
+    }
+#else
     wire->begin();
+#endif
     if (s_i2cConfig[instance].busSpeed != 0U)
     {
         wire->setClock(s_i2cConfig[instance].busSpeed);
@@ -235,6 +247,23 @@ hal_i2c_status_t HAL_I2cMasterDeinit(hal_i2c_master_handle_t *handle)
  *
  * @details Calls TwoWire::beginTransmission(), write(), and endTransmission().
  */
+/**
+ * @brief Convert Arduino Wire status to a bus recovery decision.
+ * @param result Return value from TwoWire::endTransmission().
+ * @return Complete transfer, NACK, recoverable timeout or another error.
+ */
+static hal_i2c_status_t WireTransferStatus(uint8_t result)
+{
+    switch (result)
+    {
+        case 0: return kStatus_HAL_I2cSuccess;
+        case 2:
+        case 3: return kStatus_HAL_I2cNack;
+        case 5: return kStatus_HAL_I2cBusError;
+        default: return kStatus_HAL_I2cError;
+    }
+}
+
 static hal_i2c_status_t I2cWrite(TwoWire &wire,
                                  uint8_t slaveAddress,
                                  uint32_t subaddress,
@@ -242,6 +271,10 @@ static hal_i2c_status_t I2cWrite(TwoWire &wire,
                                  const uint8_t *data,
                                  uint32_t length)
 {
+#if defined(ARDUINO_ARCH_ESP32)
+    if (length > kPdWireBuffer || subaddressSize > kPdWireBuffer - length)
+        return kStatus_HAL_I2cError;
+#endif
     wire.beginTransmission(slaveAddress);
     for (int8_t idx = static_cast<int8_t>(subaddressSize) - 1; idx >= 0; --idx)
     {
@@ -249,11 +282,14 @@ static hal_i2c_status_t I2cWrite(TwoWire &wire,
     }
     for (uint32_t i = 0; i < length; ++i)
     {
-        wire.write(data[i]);
+        if (wire.write(data[i]) != 1U)
+        {
+            (void)wire.endTransmission(true);
+            return kStatus_HAL_I2cError;
+        }
     }
 
-    uint8_t result = wire.endTransmission(true);
-    return (result == 0U) ? kStatus_HAL_I2cSuccess : kStatus_HAL_I2cError;
+    return WireTransferStatus(wire.endTransmission(true));
 }
 
 /**
@@ -276,6 +312,10 @@ static hal_i2c_status_t I2cRead(TwoWire &wire,
                                 uint8_t *data,
                                 uint32_t length)
 {
+#if defined(ARDUINO_ARCH_ESP32)
+    if (length > kPdWireBuffer)
+        return kStatus_HAL_I2cError;
+#endif
     if (subaddressSize != 0U)
     {
         wire.beginTransmission(slaveAddress);
@@ -283,11 +323,9 @@ static hal_i2c_status_t I2cRead(TwoWire &wire,
         {
             wire.write(static_cast<uint8_t>((subaddress >> (idx * 8)) & 0xFFU));
         }
-        uint8_t result = wire.endTransmission(false);
-        if (result != 0U)
-        {
-            return kStatus_HAL_I2cError;
-        }
+        const auto result = WireTransferStatus(wire.endTransmission(false));
+        if (result != kStatus_HAL_I2cSuccess)
+            return result;
     }
 
     uint32_t received = wire.requestFrom(static_cast<int>(slaveAddress), static_cast<int>(length), true);

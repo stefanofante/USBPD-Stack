@@ -47,6 +47,7 @@
  */
 void StateMachineTypeC(Port_t *port)
 {
+    FSC_U8 iterations = 8U; /* Resume a busy port on the next scheduled poll. */
     do
     {
 
@@ -200,7 +201,7 @@ void StateMachineTypeC(Port_t *port)
     port->Registers.Status.Interrupt1 = 0;
     port->Registers.Status.InterruptAdv = 0;
 
-    } while (port->TCIdle == FALSE || port->PEIdle == FALSE);
+    } while ((port->TCIdle == FALSE || port->PEIdle == FALSE) && --iterations != 0U);
 }
 
 /*

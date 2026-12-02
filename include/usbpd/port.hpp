@@ -102,6 +102,8 @@ class Port
      * @param ptn5110 Backend for an NXP controller, or nullptr if unavailable.
      */
     Port(RegisterReader& reader, Controller* fusb302b, Controller* ptn5110);
+    Port(const Port&) = delete;
+    Port& operator=(const Port&) = delete;
 
     /**
      * @brief Verify all configured candidates and start exactly one matching controller.

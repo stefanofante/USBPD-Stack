@@ -53,6 +53,13 @@ extern "C"
      */
     FSC_BOOL DeviceRead(FSC_U8 i2cAddr, FSC_U8 regAddr, FSC_U8 length, FSC_U8* data);
 
+    /**
+     * @brief Read the cumulative failed I2C transfers for one controller.
+     * @param i2cAddr Seven-bit FUSB302B address.
+     * @return Wrapping error counter, or zero for an unsupported address.
+     */
+    FSC_U32 DeviceGetErrorCount(FSC_U8 i2cAddr);
+
 /* FUSB302 Device ID */
 #define VERSION_302A 0x08
 #define VERSION_302B 0x09

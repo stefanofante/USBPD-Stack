@@ -24,6 +24,29 @@
 #include "fusb30X.h"
 #include "platform.h"
 
+/* Separate counters let initialization check previously void state transitions. */
+static FSC_U32 i2cErrors[4]; /**< Per-address bus errors for 0x22 through 0x25. */
+
+FSC_U32 DeviceGetErrorCount(FSC_U8 i2cAddr)
+{
+    if (i2cAddr < 0x22U || i2cAddr > 0x25U)
+        return 0U;
+    return __atomic_load_n(&i2cErrors[i2cAddr - 0x22U], __ATOMIC_RELAXED);
+}
+
+/**
+ * @brief Record a failed transfer without changing the existing success contract.
+ * @param i2cAddr Seven-bit controller address.
+ * @param succeeded Result of the platform transfer.
+ * @return The original platform result.
+ */
+static FSC_BOOL CheckTransfer(FSC_U8 i2cAddr, FSC_BOOL succeeded)
+{
+    if (!succeeded && i2cAddr >= 0x22U && i2cAddr <= 0x25U)
+        (void)__atomic_fetch_add(&i2cErrors[i2cAddr - 0x22U], 1U, __ATOMIC_RELAXED);
+    return succeeded;
+}
+
 /*
  * Write bytes to a controller register or FIFO through the platform I2C hook.
  * i2cAddr — Seven-bit I2C address of the controller.
@@ -35,8 +58,8 @@
 FSC_BOOL DeviceWrite(FSC_U8 i2cAddr, FSC_U8 regAddr,
                      FSC_U8 length, FSC_U8* data)
 {
-    return platform_i2c_write(i2cAddr, FUSB300AddrLength, length,
-                              length, FUSB300IncSize, regAddr, data);
+    return CheckTransfer(i2cAddr, platform_i2c_write(i2cAddr, FUSB300AddrLength, length,
+                                                     length, FUSB300IncSize, regAddr, data));
 }
 
 /*

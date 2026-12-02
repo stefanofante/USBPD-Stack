@@ -2230,13 +2230,15 @@ static void PD_PsmCommandFail(pd_instance_t *pdInstance, pd_command_t command)
 #if (defined PD_CONFIG_VENDOR_DEFINED_MESSAGE_ENABLE) && (PD_CONFIG_VENDOR_DEFINED_MESSAGE_ENABLE)
         if (event == PD_DPM_STRUCTURED_VDM_FAIL)
         {
-            pd_svdm_command_result_t commandVdmResult;
+            pd_svdm_command_result_t commandVdmResult = {0};
             commandVdmResult.vdmCommandResult = (uint8_t)kCommandResult_Error;
             commandVdmResult.vdmCommand =
                 (uint8_t)pdInstance->structuredVdmCommandParameter.vdmHeader.bitFields.command;
             commandVdmResult.vdoData  = NULL;
             commandVdmResult.vdoCount = 0;
-            commandVdmResult.vdmSVID  = (uint16_t)pdInstance->structuredVdmCommandParameter.vdmHeader.bitFields.SVID;
+            commandVdmResult.vdmHeader = pdInstance->structuredVdmCommandParameter.vdmHeader;
+            commandVdmResult.vdmSVID = (uint16_t)commandVdmResult.vdmHeader.bitFields.SVID;
+            commandVdmResult.vdoSop = pdInstance->structuredVdmCommandParameter.vdmSop;
 
             (void)PD_DpmAppCallback(pdInstance, event, &commandVdmResult, 1);
         }
@@ -7822,14 +7824,15 @@ static uint8_t PD_PsmSecondaryStateHandler(pd_instance_t *pdInstance,
         /* State C */
         if (pdInstance->psmNewSecondaryState[statIndex] != PSM_UNKNOWN)
         {
-            pd_svdm_command_result_t commandVdmResult;
+            pd_svdm_command_result_t commandVdmResult = {0};
 
             pdInstance->psmSecondaryState[statIndex]    = pdInstance->psmNewSecondaryState[statIndex];
             pdInstance->psmNewSecondaryState[statIndex] = PSM_UNKNOWN;
             secondNewState                              = pdInstance->psmSecondaryState[statIndex];
             commandVdmResult.vdmHeader.structuredVdmHeaderVal =
                 pdInstance->structuredVdmCommandParameter.vdmHeader.structuredVdmHeaderVal;
-            commandVdmResult.vdoSop = (uint8_t)triggerInfo->pdMsgSop;
+            commandVdmResult.vdmSVID = (uint16_t)commandVdmResult.vdmHeader.bitFields.SVID;
+            commandVdmResult.vdoSop = (uint8_t)statIndex;
 
             switch (pdInstance->psmSecondaryState[statIndex])
             {
@@ -8497,7 +8500,12 @@ uint16_t PD_PsmTimerWait(pd_instance_t *pdInstance, tTimer_t timrName, uint16_t 
     (void)PD_TimerStart(pdInstance, timrName, timrTime);
     do
     {
-        (void)OSA_EventWait(pdInstance->taskEventHandle, PD_TASK_EVENT_ALL, 0, (uint32_t)timrTime, &eventSet);
+#if defined(USBPD_PORT_POLLING)
+        const uint32_t waitMs = timrTime != 0U ? 1U : 0U;
+#else
+        const uint32_t waitMs = timrTime;
+#endif
+        (void)OSA_EventWait(pdInstance->taskEventHandle, PD_TASK_EVENT_ALL, 0, waitMs, &eventSet);
         PD_PortTaskEventProcess(pdInstance, eventSet);
 
         if ((PD_TimerCheckInvalidOrTimeOut(pdInstance, timrName) != 0U) && ((eventSet & PD_TASK_EVENT_TIME_OUT) != 0U))
@@ -8539,7 +8547,11 @@ uint16_t PD_PsmTimerWait(pd_instance_t *pdInstance, tTimer_t timrName, uint16_t 
  */
 void PD_PortTaskEventProcess(pd_instance_t *pdInstance, uint32_t eventSet)
 {
-    if ((eventSet & (uint32_t)PD_TASK_EVENT_PHY_STATE_CHAGNE) != 0U)
+    bool service = (eventSet & (uint32_t)PD_TASK_EVENT_PHY_STATE_CHAGNE) != 0U;
+#if defined(USBPD_PORT_POLLING)
+    service |= PD_HasPhyAlert(pdInstance);
+#endif
+    if (service)
     {
         (void)PD_PhyControl(pdInstance, PD_PHY_UPDATE_STATE, NULL);
     }
@@ -8610,7 +8622,11 @@ void PD_StackStateMachine(pd_instance_t *pdInstance)
 #endif
 /* if waiting for ever and no event */
 #ifndef SDK_OS_FREE_RTOS
-    if ((pdInstance->taskWaitTime == osaWaitForever_c) && (taskEventSet == 0u))
+    if ((pdInstance->taskWaitTime == osaWaitForever_c) && (taskEventSet == 0u)
+#if defined(USBPD_PORT_POLLING)
+        && !PD_HasPhyAlert(pdInstance)
+#endif
+    )
     {
         return;
     }
@@ -9284,7 +9300,7 @@ pd_status_t PD_Control(pd_handle pdHandle, uint32_t controlCode, void *param)
             break;
 
         case PD_CONTROL_PHY_POWER_PIN:
-            (void)PD_PhyControl(pdInstance, PD_PHY_CONTROL_POWER_PIN, param);
+            status = PD_PhyControl(pdInstance, PD_PHY_CONTROL_POWER_PIN, param);
             break;
 
 #if defined(PD_CONFIG_VCONN_SUPPORT) && (PD_CONFIG_VCONN_SUPPORT)

@@ -535,7 +535,6 @@ extern "C"
      */
     void UpdateCurrentAdvert(Port_t* port, USBTypeCCurrent Current);
 
-#ifdef FSC_DEBUG
     /**
      * @brief Configure the port and timers for disabled operation.
      * @param[in,out] port Port owning the Type-C state, controller register cache and CC/VBUS
@@ -543,6 +542,7 @@ extern "C"
      */
     void SetStateDisabled(Port_t* port);
 
+#ifdef FSC_DEBUG
     /* Returns local registers as data array */
     /**
      * @brief Copy the FUSB302 register cache into the debug host's fixed-format response.

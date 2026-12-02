@@ -39,8 +39,9 @@ extern "C"
      * @param[in,out] port Storage for one FUSB302 port to initialize and place in the unattached
      *     state.
      * @param i2c_address Seven-bit I2C address of the FUSB302, without the R/W bit.
+     * @return True when the register and initial Type-C configuration completed.
      */
-    void core_initialize(Port_t* port, FSC_U8 i2c_address);
+    FSC_BOOL core_initialize(Port_t* port, FSC_U8 i2c_address);
 
     /**
      * @brief Enable the TypeC or PD state machines. Sets whether the state machine functions are

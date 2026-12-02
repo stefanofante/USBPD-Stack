@@ -28,6 +28,8 @@
 #include "dpm.h"
 #include "platform.h"
 #include "TypeC.h"
+#include "fusb30X.h"
+#include <stddef.h>
 
 typedef enum
 {
@@ -64,9 +66,12 @@ void DPM_Init(DevicePolicy_t **dpm)
  * dpm — Policy manager with a free slot in its NUM_PORTS table.
  * port — Port kept by pointer for the lifetime of the registration.
  */
-void DPM_AddPort(DevicePolicy_t *dpm, Port_t *port)
+FSC_BOOL DPM_AddPort(DevicePolicy_t *dpm, Port_t *port)
 {
+    if (dpm == NULL || port == NULL || dpm->num_ports >= NUM_PORTS)
+        return FALSE;
     dpm->ports[dpm->num_ports++] = port;
+    return TRUE;
 }
 
 /*
@@ -142,7 +147,9 @@ doDataObject_t* DPM_GetSinkCap(DevicePolicy_t *dpm, Port_t *port)
  */
 FSC_BOOL DPM_TransitionSource(DevicePolicy_t *dpm, Port_t *port, FSC_U8 index)
 {
-    FSC_BOOL status = TRUE;
+    if (index >= port->src_cap_header.NumDataObjects)
+        return FALSE;
+
     FSC_U32 voltage = 0;
 
     if (port->src_caps[index].PDO.SupplyType == pdoTypeFixed)
@@ -176,7 +183,12 @@ FSC_BOOL DPM_TransitionSource(DevicePolicy_t *dpm, Port_t *port, FSC_U8 index)
       platform_set_vbus_lvl_enable(port->PortID, VBUS_LVL_HV, TRUE, TRUE);
     }
 
-    return status;
+    else
+    {
+        return FALSE;
+    }
+
+    return TRUE;
 }
 
 /*
@@ -189,6 +201,10 @@ FSC_BOOL DPM_TransitionSource(DevicePolicy_t *dpm, Port_t *port, FSC_U8 index)
  */
 FSC_BOOL DPM_IsSourceCapEnabled(DevicePolicy_t *dpm, Port_t *port, FSC_U8 index)
 {
+    if (index >= port->src_cap_header.NumDataObjects)
+        return FALSE;
+
+    const FSC_U32 errors = DeviceGetErrorCount(port->I2cAddr);
     FSC_BOOL status = FALSE;
     FSC_U32 sourceVoltage = 0;
 
@@ -217,7 +233,7 @@ FSC_BOOL DPM_IsSourceCapEnabled(DevicePolicy_t *dpm, Port_t *port, FSC_U8 index)
       }
     }
 
-    return status;
+    return status && DeviceGetErrorCount(port->I2cAddr) == errors;
 }
 
 /*

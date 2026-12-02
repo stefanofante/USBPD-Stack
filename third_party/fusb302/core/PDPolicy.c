@@ -1080,9 +1080,13 @@ void PolicySourceTransitionSupply(Port_t *port)
         }
         break;
     case 3:
-        port->PolicyHasContract = TRUE;
-        DPM_TransitionSource(port->dpm, port,
-                port->USBPDContract.FVRDO.ObjectPosition - 1);
+        if (!DPM_TransitionSource(port->dpm, port, port->USBPDContract.FVRDO.ObjectPosition - 1))
+        {
+            port->PolicyHasContract = FALSE;
+            port->isContractValid = FALSE;
+            SetPEState(port, peSourceSendHardReset);
+            break;
+        }
 
         TimerStart(&port->PolicyStateTimer, tSourceRiseTimeout);
         port->PolicySubIndex++;
@@ -1097,14 +1101,16 @@ void PolicySourceTransitionSupply(Port_t *port)
         }
         break;
     case 4:
-        if (TimerExpired(&port->PolicyStateTimer))
+        if (DPM_IsSourceCapEnabled(port->dpm, port, port->USBPDContract.FVRDO.ObjectPosition - 1))
         {
             port->PolicySubIndex++;
         }
-        else if (DPM_IsSourceCapEnabled(port->dpm, port,
-                        port->USBPDContract.FVRDO.ObjectPosition - 1))
+        else if (TimerExpired(&port->PolicyStateTimer))
         {
-            port->PolicySubIndex++;
+            // A power transition that never reached the specified VBUS range cannot send PS_RDY.
+            port->PolicyHasContract = FALSE;
+            port->isContractValid = FALSE;
+            SetPEState(port, peSourceSendHardReset);
         }
         else
         {
@@ -1116,6 +1122,7 @@ void PolicySourceTransitionSupply(Port_t *port)
         if (PolicySendCommand(port, CMTPS_RDY, peSourceReady, 0,
                               SOP_TYPE_SOP) == STAT_SUCCESS)
         {
+            port->PolicyHasContract = TRUE;
             /* Set to 1.5A (SinkTxNG) */
             if (port->SourceCurrent != utcc1p5A)
             {
@@ -1865,13 +1872,13 @@ void PolicySourceSendVCONNSwap(Port_t *port)
         if (TimerExpired(&port->PolicyStateTimer) == TRUE)
         {
             port->PolicySubIndex++;
-            /* Fall through to default. Immediately send PS_RDY */
         }
         else
         {
             port->PEIdle = TRUE;
             break;
         }
+        /* fall through */
     default:
        PolicySendCommand(port, CMTPS_RDY, peSourceReady, 0, SOP_TYPE_SOP);
        break;
@@ -1992,13 +1999,13 @@ void PolicySourceEvaluateVCONNSwap(Port_t *port)
         if (TimerExpired(&port->PolicyStateTimer) == TRUE)
         {
             port->PolicySubIndex++;
-            /* Fall through. Immediately send PS_RDY after timer expires. */
         }
         else
         {
             port->PEIdle = TRUE;
             break;
         }
+        /* fall through */
     default:
         PolicySendCommand(port, CMTPS_RDY, peSourceReady, 0,
                           port->ProtocolMsgRxSop);
@@ -3756,13 +3763,13 @@ void PolicySinkSendVCONNSwap(Port_t *port)
         if (TimerExpired(&port->PolicyStateTimer) == TRUE)
         {
             port->PolicySubIndex++;
-            /* Fall through to immediately send PS_RDY when timer expires. */
         }
         else
         {
             port->PEIdle = TRUE;
             break;
         }
+        /* fall through */
     default:
         PolicySendCommand(port, CMTPS_RDY, peSinkReady, 0, SOP_TYPE_SOP);
         break;
@@ -3888,13 +3895,13 @@ void PolicySinkEvaluateVCONNSwap(Port_t *port)
         if (TimerExpired(&port->PolicyStateTimer) == TRUE)
         {
             port->PolicySubIndex++;
-            /* Fall through if timer expired. Immediately send PS_RDY. */
         }
         else
         {
             port->PEIdle = TRUE;
             break;
         }
+        /* fall through */
     default:
         PolicySendCommand(port, CMTPS_RDY, peSinkReady, 0, SOP_TYPE_SOP);
         break;

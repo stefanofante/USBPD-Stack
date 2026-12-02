@@ -30,13 +30,20 @@
  * Definitions
  ******************************************************************************/
 
+/** @brief Lifecycle of a bus slot, serialized by the OSA critical section. */
+typedef enum
+{
+    kI2cFree, kI2cInitializing, kI2cReady, kI2cClosing
+} i2c_adapter_state_t;
+
 typedef struct _i2c_driver_adpter
 {
     HAL_I2C_MASTER_HANDLE_DEFINE(i2cMasterHandleBuffer);
     hal_i2c_master_config_t i2cMasterConfig;
     OSA_MUTEX_HANDLE_DEFINE(i2cMutex);
     PD_I2cReleaseBus i2cReleaseBus;
-    uint8_t refCount;
+    uint8_t refCount; /**< References granted only after both HAL and mutex are ready. */
+    i2c_adapter_state_t state; /**< Current slot lifecycle state. */
 } i2c_driver_adapter_t;
 
 /*******************************************************************************
@@ -74,94 +81,80 @@ pd_status_t PD_I2cInit(usb_pd_i2c_handle *i2cHandle,
                        uint32_t i2cSrcFreq,
                        PD_I2cReleaseBus i2cReleaseBus)
 {
-    uint8_t index;
-    i2c_driver_adapter_t *i2cAdapter = NULL;
     OSA_SR_ALLOC();
+    if (i2cHandle == NULL || i2cInstance >= USB_PD_I2C_INSTANCE_COUNT || PD_I2cInInterrupt())
+        return kStatus_PD_Error;
 
+    i2c_driver_adapter_t *adapter = &s_I2CDriverInstance[i2cInstance];
     OSA_ENTER_CRITICAL();
-    for (index = 0; index < USB_PD_I2C_INSTANCE_COUNT; index++)
+    if (adapter->state == kI2cReady && adapter->refCount < UINT8_MAX)
     {
-        if ((s_I2CDriverInstance[index].refCount != 0U) &&
-            (s_I2CDriverInstance[index].i2cMasterConfig.instance == i2cInstance))
-        {
-            s_I2CDriverInstance[index].refCount++;
-            *i2cHandle = &s_I2CDriverInstance[index];
-            OSA_EXIT_CRITICAL();
-            return kStatus_PD_Success;
-        }
+        if (adapter->i2cReleaseBus == NULL)
+            adapter->i2cReleaseBus = i2cReleaseBus;
+        ++adapter->refCount;
+        *i2cHandle = adapter;
+        OSA_EXIT_CRITICAL();
+        return kStatus_PD_Success;
     }
-
-    for (index = 0; index < USB_PD_I2C_INSTANCE_COUNT; index++)
+    if (adapter->state != kI2cFree)
     {
-        if (s_I2CDriverInstance[index].refCount == 0U)
-        {
-            (void)memset(&s_I2CDriverInstance[index], 0, sizeof(i2c_driver_adapter_t));
-            s_I2CDriverInstance[index].refCount = 1;
-            i2cAdapter                          = &s_I2CDriverInstance[index];
-            break;
-        }
+        OSA_EXIT_CRITICAL();
+        return kStatus_PD_Error;
     }
+    (void)memset(adapter, 0, sizeof(*adapter));
+    adapter->state = kI2cInitializing;
     OSA_EXIT_CRITICAL();
 
-    if (i2cAdapter == NULL)
+    adapter->i2cReleaseBus = i2cReleaseBus;
+    adapter->i2cMasterConfig.srcClock_Hz = i2cSrcFreq;
+    adapter->i2cMasterConfig.baudRate_Bps = 400000UL;
+    adapter->i2cMasterConfig.enableMaster = true;
+    adapter->i2cMasterConfig.instance = i2cInstance;
+    bool ready = HAL_I2cMasterInit(&adapter->i2cMasterHandleBuffer[0], &adapter->i2cMasterConfig) ==
+                 kStatus_HAL_I2cSuccess;
+    if (ready && OSA_MutexCreate(&adapter->i2cMutex[0]) != KOSA_StatusSuccess)
     {
-        return kStatus_PD_Error;
+        (void)HAL_I2cMasterDeinit(&adapter->i2cMasterHandleBuffer[0]);
+        ready = false;
     }
 
-    i2cAdapter->i2cReleaseBus                = i2cReleaseBus;
-    i2cAdapter->i2cMasterConfig.srcClock_Hz  = i2cSrcFreq;
-    i2cAdapter->i2cMasterConfig.baudRate_Bps = 400000UL;
-    i2cAdapter->i2cMasterConfig.enableMaster = true;
-    i2cAdapter->i2cMasterConfig.instance     = i2cInstance;
-    if (HAL_I2cMasterInit(&i2cAdapter->i2cMasterHandleBuffer[0], &i2cAdapter->i2cMasterConfig) !=
-        kStatus_HAL_I2cSuccess)
-    {
-        i2cAdapter->refCount = 0;
-        return kStatus_PD_Error;
-    }
-
-    if (OSA_MutexCreate(&i2cAdapter->i2cMutex[0]) != KOSA_StatusSuccess)
-    {
-        (void)HAL_I2cMasterDeinit(&i2cAdapter->i2cMasterHandleBuffer[0]);
-        i2cAdapter->refCount = 0;
-        return kStatus_PD_Error;
-    }
-
-    *i2cHandle = i2cAdapter;
-
-    return kStatus_PD_Success;
+    OSA_ENTER_CRITICAL();
+    adapter->state = ready ? kI2cReady : kI2cFree;
+    adapter->refCount = ready ? 1U : 0U;
+    if (ready)
+        *i2cHandle = adapter;
+    OSA_EXIT_CRITICAL();
+    return ready ? kStatus_PD_Success : kStatus_PD_Error;
 }
 
 pd_status_t PD_I2cDeinit(usb_pd_i2c_handle i2cHandle)
 {
-    i2c_driver_adapter_t *i2cAdapter = (i2c_driver_adapter_t *)i2cHandle;
+    i2c_driver_adapter_t *adapter = (i2c_driver_adapter_t *)i2cHandle;
     OSA_SR_ALLOC();
-
-    if (i2cHandle == NULL)
-    {
+    if (adapter == NULL || PD_I2cInInterrupt())
         return kStatus_PD_Error;
-    }
 
     OSA_ENTER_CRITICAL();
-    if (i2cAdapter->refCount > 0U)
+    if (adapter->state != kI2cReady)
     {
-        i2cAdapter->refCount--;
-        if (i2cAdapter->refCount > 0U)
-        {
-            OSA_EXIT_CRITICAL();
-            return kStatus_PD_Success;
-        }
-    }
-    OSA_EXIT_CRITICAL();
-
-    if (HAL_I2cMasterDeinit(&i2cAdapter->i2cMasterHandleBuffer[0]) != kStatus_HAL_I2cSuccess)
-    {
+        OSA_EXIT_CRITICAL();
         return kStatus_PD_Error;
     }
+    if (--adapter->refCount != 0U)
+    {
+        OSA_EXIT_CRITICAL();
+        return kStatus_PD_Success;
+    }
+    adapter->state = kI2cClosing;
+    OSA_EXIT_CRITICAL();
 
-    (void)OSA_MutexDestroy(&i2cAdapter->i2cMutex[0]);
-
-    return kStatus_PD_Success;
+    const hal_i2c_status_t halResult = HAL_I2cMasterDeinit(&adapter->i2cMasterHandleBuffer[0]);
+    const osa_status_t mutexResult = OSA_MutexDestroy(&adapter->i2cMutex[0]);
+    OSA_ENTER_CRITICAL();
+    adapter->state = kI2cFree;
+    OSA_EXIT_CRITICAL();
+    return halResult == kStatus_HAL_I2cSuccess && mutexResult == KOSA_StatusSuccess ?
+           kStatus_PD_Success : kStatus_PD_Error;
 }
 
 /**
@@ -199,16 +192,20 @@ static pd_status_t PD_I2cTransferBlocking(usb_pd_i2c_handle i2cHandle,
     for (unsigned attempt = 0; attempt < I2C_TRANSFER_RETRY_COUNT; ++attempt)
     {
         status = HAL_I2cMasterTransferBlocking(&adapter->i2cMasterHandleBuffer[0], &transfer);
-        if (status == kStatus_HAL_I2cSuccess)
+        if (status == kStatus_HAL_I2cSuccess || status == kStatus_HAL_I2cNack)
             break;
 
         // A missing controller is expected during selection. Recover only when a board
         // provided a callback and another attempt can use the restarted driver.
-        if (adapter->i2cReleaseBus && attempt + 1U < I2C_TRANSFER_RETRY_COUNT)
+        OSA_SR_ALLOC();
+        OSA_ENTER_CRITICAL();
+        const PD_I2cReleaseBus release = adapter->i2cReleaseBus;
+        OSA_EXIT_CRITICAL();
+        if (status == kStatus_HAL_I2cBusError && release && attempt + 1U < I2C_TRANSFER_RETRY_COUNT)
         {
             if (HAL_I2cMasterDeinit(&adapter->i2cMasterHandleBuffer[0]) != kStatus_HAL_I2cSuccess)
                 break;
-            adapter->i2cReleaseBus();
+            release();
             if (HAL_I2cMasterInit(&adapter->i2cMasterHandleBuffer[0], &adapter->i2cMasterConfig) !=
                 kStatus_HAL_I2cSuccess)
                 break;

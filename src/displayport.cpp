@@ -228,6 +228,8 @@ void AlternateModePolicy::onDisplayPortVdm(uint32_t header, uint32_t vdo, bool t
         return;
 
     const auto command = (header & 0x1fu);
+    if (command != modeAttention && command != modeDpStatus && command != modeDpConfigure)
+        return;
     const auto kind = static_cast<ModeReply>((header >> 6) & 3u);
     const bool activeMode = entered(dpState_) && (header >> 16) == dpSvid_ &&
                             ((header >> 8) & 7u) == dpModeIndex_;

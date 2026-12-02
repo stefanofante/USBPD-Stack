@@ -243,7 +243,15 @@ uint16_t PDPTN5110_GetVbusVoltage(pd_instance_t *pdInstance);
 void PDPTN5110_ControlVbusVoltageAlarm(pd_instance_t *pdInstance, uint8_t enable);
 void PDPTN5110_SetVbusVoltageAlarmHiLo(pd_instance_t *pdInstance, uint32_t vbusVoltage);
 void PDPTN5110_ControlVbusMonitorAndDetect(pd_instance_t *pdInstance, uint8_t enable);
-void PDPTN5110_ControlVbusSourceOrSink(pd_instance_t *pdInstance, pd_ptn5110_ctrl_pin_t *set);
+/**
+ * @brief Return the capacity of an SDK receive buffer, including TCPC metadata.
+ * @param pdInstance Port owning the receive buffers.
+ * @param buffer Candidate destination.
+ * @return Capacity in bytes, or zero when the destination is not owned by the port.
+ */
+size_t PDPTN5110_ReceiveCapacity(pd_instance_t *pdInstance, const uint8_t *buffer);
+
+pd_status_t PDPTN5110_ControlVbusSourceOrSink(pd_instance_t *pdInstance, const pd_ptn5110_ctrl_pin_t *set);
 #if defined(PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE) && (PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE)
 void PDPTN5110_SignalFRSwap(pd_instance_t *pdInstance);
 void PDPTN5110_EnableFRSwap(pd_instance_t *pdInstance);

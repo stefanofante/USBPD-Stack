@@ -27,6 +27,7 @@
 #include "core.h"
 #include "TypeC.h"
 #include "PDProtocol.h"
+#include "fusb30X.h"
 #include "PDPolicy.h"
 #include "TypeC_Types.h"
 #include "PD_Types.h"
@@ -40,11 +41,19 @@
  *     state.
  * i2cAddr — Seven-bit I2C address of the FUSB302, without the R/W bit.
  */
-void core_initialize(Port_t *port, FSC_U8 i2cAddr)
+FSC_BOOL core_initialize(Port_t *port, FSC_U8 i2cAddr)
 {
-    PortInit(port, i2cAddr);
-    core_enable_typec(port, TRUE);
+    const FSC_U32 errors = DeviceGetErrorCount(i2cAddr);
+    if (!PortInit(port, i2cAddr))
+        return FALSE;
     core_set_state_unattached(port);
+    if (DeviceGetErrorCount(i2cAddr) != errors)
+    {
+        SetStateDisabled(port);
+        return FALSE;
+    }
+    core_enable_typec(port, TRUE);
+    return TRUE;
 }
 
 /*

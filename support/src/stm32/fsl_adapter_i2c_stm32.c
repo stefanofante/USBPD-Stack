@@ -153,7 +153,14 @@ static hal_i2c_status_t PD_I2cMemTransfer(hal_i2c_master_handle_obj_t *obj,
         }
     }
 
-    return (status == HAL_OK) ? kStatus_HAL_I2cSuccess : kStatus_HAL_I2cError;
+    if (status == HAL_OK)
+        return kStatus_HAL_I2cSuccess;
+
+    const uint32_t error = HAL_I2C_GetError(obj->hi2c);
+    if (status == HAL_TIMEOUT || status == HAL_BUSY ||
+        (error & (HAL_I2C_ERROR_BERR | HAL_I2C_ERROR_TIMEOUT)) != 0U)
+        return kStatus_HAL_I2cBusError;
+    return (error & HAL_I2C_ERROR_AF) != 0U ? kStatus_HAL_I2cNack : kStatus_HAL_I2cError;
 }
 
 /**
@@ -237,36 +244,52 @@ hal_i2c_status_t HAL_I2cMasterTransferBlocking(hal_i2c_master_handle_t *handle, 
  * @details Generates 9 SCL clock cycles to release devices stuck in clock
  *          stretching. Temporarily reconfigures I2C pins as GPIO outputs.
  */
+/**
+ * @brief Capture the installed I2C pin function before switching to GPIO.
+ * @param port GPIO register block owning the pin.
+ * @param pin Single GPIO pin mask.
+ * @return HAL GPIO fields needed to restore the initial alternate function.
+ */
+static GPIO_InitTypeDef PD_I2cPinConfiguration(GPIO_TypeDef *port, uint16_t pin)
+{
+    const unsigned index = (unsigned)__builtin_ctz((unsigned)pin);
+    GPIO_InitTypeDef configuration = {
+        .Pin = pin,
+        .Mode = GPIO_MODE_AF_OD,
+        .Pull = (port->PUPDR >> (2U * index)) & 3U,
+        .Speed = (port->OSPEEDR >> (2U * index)) & 3U,
+        .Alternate = (port->AFR[index / 8U] >> (4U * (index % 8U))) & 0xFU,
+    };
+    return configuration;
+}
+
 static void PD_I2cReleaseBusByInstance(uint8_t instance)
 {
     if (!PD_I2cInstanceValid(instance))
-    {
         return;
-    }
 
     const pd_i2c_hw_config_internal_t *cfg = &s_i2cHwConfig[instance];
-    if ((cfg->sclPort == NULL) || (cfg->sdaPort == NULL))
-    {
+    if (cfg->sclPort == NULL || cfg->sdaPort == NULL || cfg->sclPin == 0U || cfg->sdaPin == 0U)
         return;
-    }
 
-    GPIO_InitTypeDef init = {
-        .Mode      = GPIO_MODE_OUTPUT_OD,
-        .Pull      = GPIO_PULLUP,
-        .Speed     = GPIO_SPEED_FREQ_HIGH,
-        .Alternate = 0,
+    GPIO_InitTypeDef restoreScl = PD_I2cPinConfiguration(cfg->sclPort, cfg->sclPin);
+    GPIO_InitTypeDef restoreSda = PD_I2cPinConfiguration(cfg->sdaPort, cfg->sdaPin);
+    GPIO_InitTypeDef line = {
+        .Mode = GPIO_MODE_OUTPUT_OD,
+        .Pull = GPIO_PULLUP,
+        .Speed = GPIO_SPEED_FREQ_HIGH,
     };
-
-    init.Pin = cfg->sclPin;
-    HAL_GPIO_Init(cfg->sclPort, &init);
-    init.Pin = cfg->sdaPin;
-    HAL_GPIO_Init(cfg->sdaPort, &init);
-
+    __HAL_I2C_DISABLE(cfg->hi2c);
     HAL_GPIO_WritePin(cfg->sclPort, cfg->sclPin, GPIO_PIN_SET);
     HAL_GPIO_WritePin(cfg->sdaPort, cfg->sdaPin, GPIO_PIN_SET);
+    line.Pin = cfg->sclPin;
+    HAL_GPIO_Init(cfg->sclPort, &line);
+    line.Pin = cfg->sdaPin;
+    HAL_GPIO_Init(cfg->sdaPort, &line);
     HAL_Delay(1);
 
-    for (uint8_t i = 0; i < 9U; ++i)
+    for (uint8_t i = 0; i < 9U &&
+         HAL_GPIO_ReadPin(cfg->sdaPort, cfg->sdaPin) == GPIO_PIN_RESET; ++i)
     {
         HAL_GPIO_WritePin(cfg->sclPort, cfg->sclPin, GPIO_PIN_RESET);
         HAL_Delay(1);
@@ -274,10 +297,16 @@ static void PD_I2cReleaseBusByInstance(uint8_t instance)
         HAL_Delay(1);
     }
 
-    HAL_GPIO_WritePin(cfg->sdaPort, cfg->sdaPin, GPIO_PIN_RESET);
-    HAL_Delay(1);
-    HAL_GPIO_WritePin(cfg->sdaPort, cfg->sdaPin, GPIO_PIN_SET);
-    HAL_Delay(1);
+    /* STOP is generated only when SCL has actually been released. */
+    if (HAL_GPIO_ReadPin(cfg->sclPort, cfg->sclPin) == GPIO_PIN_SET)
+    {
+        HAL_GPIO_WritePin(cfg->sdaPort, cfg->sdaPin, GPIO_PIN_RESET);
+        HAL_Delay(1);
+        HAL_GPIO_WritePin(cfg->sdaPort, cfg->sdaPin, GPIO_PIN_SET);
+    }
+    HAL_GPIO_Init(cfg->sclPort, &restoreScl);
+    HAL_GPIO_Init(cfg->sdaPort, &restoreSda);
+    __HAL_I2C_ENABLE(cfg->hi2c);
 }
 
 /**

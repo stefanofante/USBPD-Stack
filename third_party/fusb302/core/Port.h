@@ -232,8 +232,9 @@ extern "C"
      * @param[in,out] port Application-owned port storage initialized with defaults and the
      *     controller register cache.
      * @param i2cAddr Seven-bit FUSB302 address for the installed controller.
+     * @return True when the port configuration reached the controller.
      */
-    void PortInit(Port_t* port, FSC_U8 i2cAddr);
+    FSC_BOOL PortInit(Port_t* port, FSC_U8 i2cAddr);
 
     /**
      * @brief Set the next Type-C state. Also clears substate and logs the new state value.

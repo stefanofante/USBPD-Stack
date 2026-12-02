@@ -213,6 +213,23 @@ hal_gpio_status_t HAL_GpioInit(hal_gpio_handle_t *handle, const hal_gpio_pin_con
 }
 
 /**
+ * @brief Mask only this EXTI line, retaining any other users of its NVIC vector.
+ * @param pin EXTI mask for the controller alert input.
+ */
+static void PD_GpioMaskLine(uint16_t pin)
+{
+    const uint32_t previous = __get_PRIMASK();
+    __disable_irq();
+#if defined(STM32H7xx)
+    EXTI_D1->IMR1 &= ~(uint32_t)pin;
+#else
+    EXTI->IMR &= ~(uint32_t)pin;
+#endif
+    __HAL_GPIO_EXTI_CLEAR_IT(pin);
+    __set_PRIMASK(previous);
+}
+
+/**
  * @brief Deinitialize a GPIO pin
  *
  * @param[in,out] handle Pointer to GPIO handle (will be freed and set to NULL)
@@ -228,8 +245,10 @@ hal_gpio_status_t HAL_GpioDeinit(hal_gpio_handle_t *handle)
     }
 
     hal_gpio_handle_obj_t *obj = *handle;
-    HAL_GPIO_DeInit(obj->port, obj->pin);
+    if (obj->trigger != kHAL_GpioInterruptDisable)
+        PD_GpioMaskLine(obj->pin);
     PD_GpioUntrackHandle(obj);
+    HAL_GPIO_DeInit(obj->port, obj->pin);
     free(obj);
     *handle = NULL;
     return kStatus_HAL_GpioSuccess;
@@ -279,29 +298,29 @@ hal_gpio_status_t HAL_GpioSetTriggerMode(hal_gpio_handle_t *handle, hal_gpio_int
     {
         return kStatus_HAL_GpioError;
     }
-    obj->trigger               = triggerMode;
+    obj->trigger = triggerMode;
+    if (triggerMode == kHAL_GpioInterruptDisable)
+    {
+        PD_GpioMaskLine(obj->pin);
+        return kStatus_HAL_GpioSuccess;
+    }
 
     GPIO_InitTypeDef init = {
         .Pin       = obj->pin,
         .Mode      = PD_GpioMapExtiMode(triggerMode),
         .Pull      = PD_GpioMapPull(obj->platformConfig->alertPullMode),
         .Speed     = GPIO_SPEED_FREQ_HIGH,
-        .Alternate = 0,
     };
-
     HAL_GPIO_Init(obj->port, &init);
 
-    if (triggerMode != kHAL_GpioInterruptDisable)
-    {
-        __HAL_GPIO_EXTI_CLEAR_IT(obj->pin);
-        HAL_NVIC_ClearPendingIRQ(obj->irqn);
-        HAL_NVIC_SetPriority(obj->irqn, obj->preemptPrio, obj->subPrio);
-        HAL_NVIC_EnableIRQ(obj->irqn);
-    }
-    else
-    {
-        HAL_NVIC_DisableIRQ(obj->irqn);
-    }
+    __HAL_GPIO_EXTI_CLEAR_IT(obj->pin);
+    HAL_NVIC_SetPriority(obj->irqn, obj->preemptPrio, obj->subPrio);
+    HAL_NVIC_EnableIRQ(obj->irqn);
+
+    /* A level alert may already be active before falling-edge EXTI is unmasked. */
+    if (triggerMode == kHAL_GpioInterruptLogicZero &&
+        HAL_GPIO_ReadPin(obj->port, obj->pin) == GPIO_PIN_RESET)
+        __HAL_GPIO_EXTI_GENERATE_SWIT(obj->pin);
 
     return kStatus_HAL_GpioSuccess;
 }

@@ -313,7 +313,11 @@ hal_i2c_status_t HAL_I2cMasterTransferBlocking(hal_i2c_master_handle_t *handle, 
     }
 
     i2c_cmd_link_delete(cmd);
-    return (err == ESP_OK) ? kStatus_HAL_I2cSuccess : kStatus_HAL_I2cError;
+    if (err == ESP_OK)
+        return kStatus_HAL_I2cSuccess;
+    if (err == ESP_ERR_TIMEOUT)
+        return kStatus_HAL_I2cBusError;
+    return err == ESP_FAIL ? kStatus_HAL_I2cNack : kStatus_HAL_I2cError;
 }
 
 /**

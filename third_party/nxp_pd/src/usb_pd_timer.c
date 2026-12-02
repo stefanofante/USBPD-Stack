@@ -38,39 +38,6 @@
  ******************************************************************************/
 
 /**
- * @brief Timer timeout callback dispatcher
- *
- * @param[in] pdInstance Pointer to PD instance
- * @param[in] timrName Timer identifier (cast from tTimer_t)
- *
- * @details Handles timer expiration events. Most timers post a PD_TASK_EVENT_TIME_OUT
- *          event to the policy engine for processing.
- *
- * @note 1. Timer has started & timer time out: timrsTimeOutState == 1
- * @note 2. Timer not start || timer time out: timrsRunningState == 0
- */
-static void PD_TimerCallback(pd_instance_t *pdInstance, uint8_t timrName)
-{
-    switch ((tTimer_t)timrName)
-    {
-        case tMsgHardResetCompleteTimer:
-            /* do nothing */
-            break;
-#if 0
-        /* if has USB function */
-        case tUSBSuspendTimer:
-        case tUSBTimer:
-            break;
-#endif
-
-        default:
-            /* do nothing, code will use _PD_TimerCheckInvalidOrTimeOut to check the timr */
-            PD_StackSetEvent(pdInstance, PD_TASK_EVENT_TIME_OUT);
-            break;
-    }
-}
-
-/**
  * @brief Check if a timer bit is set in a bitmap array
  *
  * @param[in] dataArray Pointer to 32-bit bitmap array (running or timeout state)
@@ -81,7 +48,7 @@ static void PD_TimerCallback(pd_instance_t *pdInstance, uint8_t timrName)
  */
 static uint8_t PD_TimerCheckBit(volatile uint32_t *dataArray, tTimer_t timrName)
 {
-    if ((uint8_t)timrName >= PD_MAX_TIMER_COUNT)
+    if ((unsigned)timrName >= PD_MAX_TIMER_COUNT)
     {
         return 0;
     }
@@ -109,7 +76,7 @@ pd_status_t PD_TimerClear(pd_handle pdHandle, tTimer_t timrName)
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
     OSA_SR_ALLOC();
 
-    if ((uint8_t)timrName >= PD_MAX_TIMER_COUNT)
+    if ((unsigned)timrName >= PD_MAX_TIMER_COUNT)
     {
         return kStatus_PD_Error;
     }
@@ -136,22 +103,12 @@ pd_status_t PD_TimerClear(pd_handle pdHandle, tTimer_t timrName)
 uint8_t PD_TimerCheckStarted(pd_handle pdHandle, tTimer_t timrName)
 {
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
-    uint8_t retVal;
-
-    if (PD_TimerCheckBit(&pdInstance->timrsRunningState[0], timrName) != 0U)
-    {
-        retVal = 1;
-    }
-    else if (PD_TimerCheckBit(&pdInstance->timrsTimeOutState[0], timrName) != 0U)
-    {
-        retVal = 1;
-    }
-    else
-    {
-        retVal = 0;
-    }
-
-    return retVal;
+    OSA_SR_ALLOC();
+    OSA_ENTER_CRITICAL();
+    const uint8_t started = PD_TimerCheckBit(pdInstance->timrsRunningState, timrName) ||
+                            PD_TimerCheckBit(pdInstance->timrsTimeOutState, timrName);
+    OSA_EXIT_CRITICAL();
+    return started;
 }
 
 /**
@@ -171,7 +128,7 @@ pd_status_t PD_TimerStart(pd_handle pdHandle, tTimer_t timrName, uint16_t timrTi
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
     OSA_SR_ALLOC();
 
-    if ((uint8_t)timrName >= PD_MAX_TIMER_COUNT)
+    if ((unsigned)timrName >= PD_MAX_TIMER_COUNT)
     {
         return kStatus_PD_Error;
     }
@@ -204,7 +161,11 @@ uint8_t PD_TimerCheckInvalidOrTimeOut(pd_handle pdHandle, tTimer_t timrName)
 {
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
 
-    return (PD_TimerCheckBit(&pdInstance->timrsRunningState[0], timrName) == 0U) ? 1U : 0U;
+    OSA_SR_ALLOC();
+    OSA_ENTER_CRITICAL();
+    const uint8_t result = (PD_TimerCheckBit(&pdInstance->timrsRunningState[0], timrName) == 0U) ? 1U : 0U;
+    OSA_EXIT_CRITICAL();
+    return result;
 }
 
 /**
@@ -220,7 +181,11 @@ uint8_t PD_TimerCheckValidTimeOut(pd_handle pdHandle, tTimer_t timrName)
 {
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
 
-    return PD_TimerCheckBit(&pdInstance->timrsTimeOutState[0], timrName);
+    OSA_SR_ALLOC();
+    OSA_ENTER_CRITICAL();
+    const uint8_t result = PD_TimerCheckBit(&pdInstance->timrsTimeOutState[0], timrName);
+    OSA_EXIT_CRITICAL();
+    return result;
 }
 
 /**
@@ -240,7 +205,7 @@ void PD_TimerCancelAllTimers(pd_handle pdHandle, tTimer_t timrBegin, tTimer_t ti
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
     OSA_SR_ALLOC();
 
-    if (((uint8_t)timrBegin >= PD_MAX_TIMER_COUNT) || ((uint8_t)timrEnd >= PD_MAX_TIMER_COUNT))
+    if ((unsigned)timrBegin >= PD_MAX_TIMER_COUNT || (unsigned)timrEnd >= PD_MAX_TIMER_COUNT)
     {
         return;
     }
@@ -255,53 +220,46 @@ void PD_TimerCancelAllTimers(pd_handle pdHandle, tTimer_t timrBegin, tTimer_t ti
 }
 
 /**
- * @brief 1ms ISR timer tick function
- *
- * @param[in] pdHandle PD instance handle
- *
- * @details Called every 1ms by platform timer ISR (FreeRTOS or Arduino cooperative).
- *          Decrements all running timers and triggers callbacks on expiration.
- *          Also calls PD_AltModeTimer1msISR() if alternate modes are enabled.
- *
- * @warning Must be called from ISR context or with interrupts disabled
+ * @brief Advance the active protocol timers by one millisecond.
+ * @param[in] pdHandle Port pinned by the caller for the entire tick.
+ * @details Call from the FreeRTOS timer task or Arduino cooperative scheduler.
+ *          Publishes all expired flags before notifying the port task.
  */
 void PD_TimerIsrFunction(pd_handle pdHandle)
 {
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
-    uint8_t index;
-    uint8_t index8;
-    uint32_t bitMape;
-    uint8_t currentIndex;
+    bool wakeTask = false;
+    OSA_SR_ALLOC();
 
-    if (pdHandle == NULL)
-    {
+    if (pdInstance == NULL)
         return;
-    }
 
-    for (index = 0; index < (((uint8_t)tTimerCount + 31U) / 32U); ++index)
+    OSA_ENTER_CRITICAL();
+    for (uint8_t index = 0; index < (((uint8_t)tTimerCount + 31U) / 32U); ++index)
     {
-        if (pdInstance->timrsRunningState[index] != 0U)
+        uint32_t running = pdInstance->timrsRunningState[index];
+        while (running != 0U)
         {
-            for (index8 = 0; index8 < 32U; ++index8)
+            const unsigned bit = (unsigned)__builtin_ctz(running);
+            const uint32_t mask = UINT32_C(1) << bit;
+            const unsigned timer = index * 32U + bit;
+            running &= ~mask;
+            if (timer >= (unsigned)tTimerCount)
+                continue;
+
+            if (--pdInstance->timrsTimeValue[timer] == 0U)
             {
-                bitMape      = (uint32_t)(0x00000001UL << index8);
-                currentIndex = (uint8_t)((index * 32U) + index8);
-                if (currentIndex < (uint8_t)tTimerCount)
-                {
-                    if ((pdInstance->timrsRunningState[index] & bitMape) != 0U)
-                    {
-                        if (((pdInstance->timrsTimeValue[currentIndex])--) == 0U)
-                        {
-                            PD_TimerCallback(pdInstance, currentIndex);
-                            pdInstance->timrsTimeValue[currentIndex] = 0;
-                            pdInstance->timrsRunningState[index] &= (~(bitMape));
-                            pdInstance->timrsTimeOutState[index] |= (bitMape);
-                        }
-                    }
-                }
+                pdInstance->timrsRunningState[index] &= ~mask;
+                pdInstance->timrsTimeOutState[index] |= mask;
+                wakeTask |= timer != (unsigned)tMsgHardResetCompleteTimer;
             }
         }
     }
+    OSA_EXIT_CRITICAL();
+
+    /* Publish the expired flags before waking the task on the other core. */
+    if (wakeTask)
+        PD_StackSetEvent(pdInstance, PD_TASK_EVENT_TIME_OUT);
 #if (defined PD_CONFIG_ALT_MODE_SUPPORT) && (PD_CONFIG_ALT_MODE_SUPPORT)
     PD_AltModeTimer1msISR();
 #endif
@@ -341,14 +299,17 @@ void PD_TimerInit(pd_handle pdHandle)
 uint8_t PD_TimerBusy(pd_handle pdHandle)
 {
     pd_instance_t *pdInstance = (pd_instance_t *)pdHandle;
-    uint32_t index32;
-
-    for (index32 = 0; index32 < (((uint8_t)tTimerCount + 31U) / 32U); ++index32)
+    uint8_t busy = 0;
+    OSA_SR_ALLOC();
+    OSA_ENTER_CRITICAL();
+    for (unsigned index = 0; index < (((unsigned)tTimerCount + 31U) / 32U); ++index)
     {
-        if (pdInstance->timrsRunningState[index32] != 0U)
+        if (pdInstance->timrsRunningState[index] != 0U)
         {
-            return 1;
+            busy = 1U;
+            break;
         }
     }
-    return 0;
+    OSA_EXIT_CRITICAL();
+    return busy;
 }

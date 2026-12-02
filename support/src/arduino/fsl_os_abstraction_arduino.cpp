@@ -7,6 +7,15 @@
 
 #include "port/arduino/usb_pd_port_arduino.h"
 
+#if defined(ARDUINO_ARCH_ESP32)
+#include "freertos/FreeRTOS.h"
+
+namespace
+{
+portMUX_TYPE criticalMux = portMUX_INITIALIZER_UNLOCKED; ///< Shared between the PD task and ISRs.
+}
+#endif
+
 struct _osa_event
 {
     volatile uint32_t flags;
@@ -58,9 +67,9 @@ osa_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags)
         return KOSA_StatusError;
     }
 
-    noInterrupts();
+    PD_PortArduino_EnterCritical();
     (*event)->flags |= flags;
-    interrupts();
+    PD_PortArduino_ExitCritical();
     return KOSA_StatusSuccess;
 }
 
@@ -71,9 +80,9 @@ osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
         return KOSA_StatusError;
     }
 
-    noInterrupts();
+    PD_PortArduino_EnterCritical();
     (*event)->flags &= ~flags;
-    interrupts();
+    PD_PortArduino_ExitCritical();
     return KOSA_StatusSuccess;
 }
 
@@ -84,7 +93,9 @@ osa_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *fl
         return KOSA_StatusError;
     }
 
+    PD_PortArduino_EnterCritical();
     *flags = (*event)->flags & mask;
+    PD_PortArduino_ExitCritical();
     return KOSA_StatusSuccess;
 }
 
@@ -107,15 +118,13 @@ osa_status_t OSA_EventWait(osa_event_handle_t *event,
     {
         // The Arduino loop is inside a protocol wait. Keep PD deadlines advancing.
         PD_PortArduino_TaskTick();
-        uint32_t currentFlags = (*event)->flags & flagsToWait;
+        PD_PortArduino_EnterCritical();
+        const uint32_t currentFlags = (*event)->flags & flagsToWait;
+        if ((clearOnExit != 0U) || ((*event)->autoClear != 0U))
+            (*event)->flags &= ~currentFlags;
+        PD_PortArduino_ExitCritical();
         if (currentFlags != 0U)
         {
-            if ((clearOnExit != 0U) || ((*event)->autoClear != 0U))
-            {
-                noInterrupts();
-                (*event)->flags &= ~currentFlags;
-                interrupts();
-            }
             if (setFlags != NULL)
             {
                 *setFlags = currentFlags;
@@ -123,7 +132,7 @@ osa_status_t OSA_EventWait(osa_event_handle_t *event,
             return KOSA_StatusSuccess;
         }
 
-        if (timeout == osaWaitForever_c || millis() - startTick >= timeout)
+        if (timeout != osaWaitForever_c && millis() - startTick >= timeout)
             return KOSA_StatusTimeout;
 
         yield();
@@ -171,15 +180,15 @@ osa_status_t OSA_MutexLock(osa_mutex_handle_t *mutex, uint32_t timeout)
 
     for (;;)
     {
-        noInterrupts();
+        PD_PortArduino_EnterCritical();
         bool available = !(*mutex)->locked;
         if (available)
         {
             (*mutex)->locked = true;
-            interrupts();
+            PD_PortArduino_ExitCritical();
             return KOSA_StatusSuccess;
         }
-        interrupts();
+        PD_PortArduino_ExitCritical();
 
         if (timeout != osaWaitForever_c)
         {
@@ -201,20 +210,28 @@ osa_status_t OSA_MutexUnlock(osa_mutex_handle_t *mutex)
         return KOSA_StatusError;
     }
 
-    noInterrupts();
+    PD_PortArduino_EnterCritical();
     (*mutex)->locked = false;
-    interrupts();
+    PD_PortArduino_ExitCritical();
     return KOSA_StatusSuccess;
 }
 
 void PD_PortArduino_EnterCritical(void)
 {
+#if defined(ARDUINO_ARCH_ESP32)
+    portENTER_CRITICAL_SAFE(&criticalMux);
+#else
     noInterrupts();
+#endif
 }
 
 void PD_PortArduino_ExitCritical(void)
 {
+#if defined(ARDUINO_ARCH_ESP32)
+    portEXIT_CRITICAL_SAFE(&criticalMux);
+#else
     interrupts();
+#endif
 }
 
 } /* extern "C" */

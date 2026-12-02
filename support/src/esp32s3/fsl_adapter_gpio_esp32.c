@@ -17,6 +17,9 @@
 
 #include "driver/gpio.h"
 #include "esp_err.h"
+#include "esp_intr_alloc.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /**
  * @brief Internal GPIO handle structure for ESP32-S3
@@ -30,10 +33,13 @@ typedef struct _hal_gpio_handle
     void *callbackParam;                     /**< User parameter for callback */
     uint32_t isrFlags;                       /**< ESP-IDF ISR allocation flags */
     bool isrAttached;                        /**< True if ISR handler is attached */
+    bool closing;                            /**< Prevents new callbacks during teardown */
 } hal_gpio_handle_obj_t;
 
-/** @brief Global flag tracking ISR service installation */
-static bool s_isrServiceInstalled = false;
+/** @brief Lifetime guard for GPIO callbacks running on the other ESP core. */
+static portMUX_TYPE s_gpioMux = portMUX_INITIALIZER_UNLOCKED;
+static hal_gpio_handle_obj_t *s_gpioOwners[GPIO_NUM_MAX]; /**< Bound handle per GPIO. */
+static bool s_gpioInFlight[GPIO_NUM_MAX]; /**< A dispatcher still holds the callback context. */
 
 /**
  * @brief Map HAL interrupt trigger to ESP-IDF gpio_int_type_t
@@ -62,37 +68,27 @@ static gpio_int_type_t PD_GpioMapTrigger(hal_gpio_interrupt_trigger_t trigger)
 }
 
 /**
- * @brief Ensure GPIO ISR service is installed
- *
- * @param[in] intrFlags ESP-IDF ISR allocation flags
- *
- * @details Calls gpio_install_isr_service() once per process. Ignores
- *          ESP_ERR_INVALID_STATE if already installed.
- */
-static void PD_GpioEnsureIsrService(uint32_t intrFlags)
-{
-    if (!s_isrServiceInstalled)
-    {
-        esp_err_t err = gpio_install_isr_service(intrFlags);
-        if ((err == ESP_OK) || (err == ESP_ERR_INVALID_STATE))
-        {
-            s_isrServiceInstalled = true;
-        }
-    }
-}
-
-/**
- * @brief ISR thunk to dispatch GPIO interrupts to user callbacks
- *
- * @param[in] arg Pointer to hal_gpio_handle_obj_t
+ * @brief Dispatch a callback only while the pin still has a registered owner.
+ * @param arg GPIO number encoded in the driver callback context.
  */
 static void PD_GpioIsrThunk(void *arg)
 {
-    hal_gpio_handle_obj_t *handle = (hal_gpio_handle_obj_t *)arg;
-    if ((handle != NULL) && (handle->callback != NULL))
-    {
-        handle->callback(handle->callbackParam);
-    }
+    const gpio_num_t pin = (gpio_num_t)(uintptr_t)arg;
+    portENTER_CRITICAL_ISR(&s_gpioMux);
+    hal_gpio_handle_obj_t *owner = s_gpioOwners[pin];
+    const hal_gpio_callback_t callback = owner && !owner->closing ? owner->callback : NULL;
+    void *context = owner ? owner->callbackParam : NULL;
+    if (callback != NULL)
+        s_gpioInFlight[pin] = true;
+    portEXIT_CRITICAL_ISR(&s_gpioMux);
+
+    if (callback == NULL)
+        return;
+    callback(context);
+
+    portENTER_CRITICAL_ISR(&s_gpioMux);
+    s_gpioInFlight[pin] = false;
+    portEXIT_CRITICAL_ISR(&s_gpioMux);
 }
 
 /**
@@ -137,6 +133,10 @@ hal_gpio_status_t HAL_GpioInit(hal_gpio_handle_t *handle, const hal_gpio_pin_con
     {
         return kStatus_HAL_GpioError;
     }
+
+    if (!GPIO_IS_VALID_GPIO(config->pin) ||
+        (config->direction == kHAL_GpioDirectionOut && !GPIO_IS_VALID_OUTPUT_GPIO(config->pin)))
+        return kStatus_HAL_GpioError;
 
     hal_gpio_handle_obj_t *obj = calloc(1, sizeof(*obj));
     if (obj == NULL)
@@ -190,17 +190,35 @@ hal_gpio_status_t HAL_GpioDeinit(hal_gpio_handle_t *handle)
     }
 
     hal_gpio_handle_obj_t *obj = *handle;
+    esp_err_t removed = ESP_OK;
     if (obj->isrAttached)
     {
-        gpio_isr_handler_remove(obj->pin);
-        obj->isrAttached = false;
+        gpio_intr_disable(obj->pin);
+        portENTER_CRITICAL(&s_gpioMux);
+        obj->closing = true;
+        portEXIT_CRITICAL(&s_gpioMux);
+        removed = gpio_isr_handler_remove(obj->pin);
+
+        portENTER_CRITICAL(&s_gpioMux);
+        while (s_gpioInFlight[obj->pin])
+        {
+            portEXIT_CRITICAL(&s_gpioMux);
+            vTaskDelay(1);
+            portENTER_CRITICAL(&s_gpioMux);
+        }
+        portEXIT_CRITICAL(&s_gpioMux);
     }
 
     gpio_reset_pin(obj->pin);
+    if (obj->isrAttached)
+    {
+        portENTER_CRITICAL(&s_gpioMux);
+        s_gpioOwners[obj->pin] = NULL;
+        portEXIT_CRITICAL(&s_gpioMux);
+    }
     free(obj);
     *handle = NULL;
-
-    return kStatus_HAL_GpioSuccess;
+    return removed == ESP_OK ? kStatus_HAL_GpioSuccess : kStatus_HAL_GpioError;
 }
 
 /**
@@ -222,19 +240,32 @@ hal_gpio_status_t HAL_GpioInstallCallback(hal_gpio_handle_t *handle, hal_gpio_ca
     }
 
     hal_gpio_handle_obj_t *obj = *handle;
-    obj->callback      = callback;
-    obj->callbackParam = param;
+    // The callback path reads normal flash code and must run with cache enabled.
+    if ((obj->isrFlags & ESP_INTR_FLAG_IRAM) != 0U)
+        return kStatus_HAL_GpioError;
+    const esp_err_t service = gpio_install_isr_service(obj->isrFlags);
+    if (service != ESP_OK && service != ESP_ERR_INVALID_STATE)
+        return kStatus_HAL_GpioError;
 
-    PD_GpioEnsureIsrService(obj->isrFlags);
-    if (!s_isrServiceInstalled)
+    portENTER_CRITICAL(&s_gpioMux);
+    if (s_gpioInFlight[obj->pin] ||
+        (s_gpioOwners[obj->pin] != NULL && s_gpioOwners[obj->pin] != obj))
     {
+        portEXIT_CRITICAL(&s_gpioMux);
         return kStatus_HAL_GpioError;
     }
+    s_gpioOwners[obj->pin] = obj;
+    obj->callback = callback;
+    obj->callbackParam = param;
+    portEXIT_CRITICAL(&s_gpioMux);
 
     if (!obj->isrAttached)
     {
-        if (gpio_isr_handler_add(obj->pin, PD_GpioIsrThunk, obj) != ESP_OK)
+        if (gpio_isr_handler_add(obj->pin, PD_GpioIsrThunk, (void *)(uintptr_t)obj->pin) != ESP_OK)
         {
+            portENTER_CRITICAL(&s_gpioMux);
+            s_gpioOwners[obj->pin] = NULL;
+            portEXIT_CRITICAL(&s_gpioMux);
             return kStatus_HAL_GpioError;
         }
         obj->isrAttached = true;

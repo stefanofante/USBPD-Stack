@@ -10,6 +10,7 @@
  */
 
 #include "support/fsl_adapter_gpio.h"
+#include "support/fsl_os_abstraction.h"
 
 #if defined(PD_CONFIG_TARGET_ARDUINO) && (PD_CONFIG_TARGET_ARDUINO)
 
@@ -40,25 +41,38 @@ constexpr uint8_t kMaxInterruptSlots = 8;
  */
 struct InterruptSlot
 {
-    _hal_gpio_handle *handle;  /**< Handle for this slot */
+    _hal_gpio_handle *handle; /**< Handle published to this dispatcher. */
+    bool running; /**< True until the callback has stopped using its context. */
 };
 
 /** @brief Global interrupt slot registry */
 InterruptSlot s_interruptSlots[kMaxInterruptSlots] = {};
 
 /**
- * @brief Generate static ISR dispatcher for a specific slot index
+ * @brief Dispatch a pinned callback without keeping the critical section open.
+ * @param index Index of the Arduino interrupt slot.
  */
-#define DECLARE_DISPATCHER(index)                               \
-    static void PD_GpioIsrDispatcher##index(void)               \
-    {                                                           \
-        InterruptSlot &slot = s_interruptSlots[index];          \
-        if ((slot.handle != nullptr) &&                         \
-            (slot.handle->callback != nullptr))                 \
-        {                                                       \
-            slot.handle->callback(slot.handle->callbackParam);  \
-        }                                                       \
-    }
+static void DispatchInterrupt(unsigned index)
+{
+    PD_PortArduino_EnterCritical();
+    auto& slot = s_interruptSlots[index];
+    const auto callback = slot.handle ? slot.handle->callback : nullptr;
+    void* context = slot.handle ? slot.handle->callbackParam : nullptr;
+    if (callback != nullptr)
+        slot.running = true;
+    PD_PortArduino_ExitCritical();
+
+    if (callback == nullptr)
+        return;
+    callback(context);
+
+    PD_PortArduino_EnterCritical();
+    slot.running = false;
+    PD_PortArduino_ExitCritical();
+}
+
+#define DECLARE_DISPATCHER(index) \
+    static void PD_GpioIsrDispatcher##index(void) { DispatchInterrupt(index); }
 
 DECLARE_DISPATCHER(0)
 DECLARE_DISPATCHER(1)
@@ -123,14 +137,18 @@ hal_gpio_status_t MapTriggerToArduino(hal_gpio_interrupt_trigger_t trigger, int 
  */
 int8_t AllocateInterruptSlot(_hal_gpio_handle *handle)
 {
+    PD_PortArduino_EnterCritical();
     for (uint8_t i = 0; i < kMaxInterruptSlots; ++i)
     {
-        if (s_interruptSlots[i].handle == nullptr)
+        auto& slot = s_interruptSlots[i];
+        if (slot.handle == nullptr && !slot.running)
         {
-            s_interruptSlots[i].handle = handle;
+            slot.handle = handle;
+            PD_PortArduino_ExitCritical();
             return static_cast<int8_t>(i);
         }
     }
+    PD_PortArduino_ExitCritical();
     return -1;
 }
 
@@ -143,7 +161,16 @@ void FreeInterruptSlot(int8_t slotIndex)
 {
     if ((slotIndex >= 0) && (slotIndex < static_cast<int8_t>(kMaxInterruptSlots)))
     {
-        s_interruptSlots[slotIndex].handle = nullptr;
+        PD_PortArduino_EnterCritical();
+        auto& slot = s_interruptSlots[slotIndex];
+        slot.handle = nullptr;
+        while (slot.running)
+        {
+            PD_PortArduino_ExitCritical();
+            yield();
+            PD_PortArduino_EnterCritical();
+        }
+        PD_PortArduino_ExitCritical();
     }
 }
 
@@ -284,8 +311,10 @@ hal_gpio_status_t HAL_GpioInstallCallback(hal_gpio_handle_t *handle, hal_gpio_ca
         obj->interruptSlot = -1;
     }
 
+    PD_PortArduino_EnterCritical();
     obj->callback      = callback;
     obj->callbackParam = param;
+    PD_PortArduino_ExitCritical();
 
     if ((callback != NULL) && (obj->interruptSlot < 0))
     {

@@ -56,13 +56,16 @@ bool Ptn5110::start(Identity identity)
     }
 
     config_ = {kDeviceType_NormalPowerPort, kPD_PhyPTN5110, &phy_, &power_};
-    static pd_power_handle_callback_t callbacks{};
-    callbacks.PD_SrcTurnOnTypeCVbus = sourceDefault;
-    callbacks.PD_SrcTurnOnRequestVbus = sourceRequested;
-    callbacks.PD_SrcTurnOffVbus = sourceOff;
-    callbacks.PD_SnkDrawTypeCVbus = sinkDefault;
-    callbacks.PD_SnkDrawRequestVbus = sinkRequested;
-    callbacks.PD_SnkStopDrawVbus = sinkOff;
+    static pd_power_handle_callback_t callbacks = [] {
+        pd_power_handle_callback_t table{};
+        table.PD_SrcTurnOnTypeCVbus = sourceDefault;
+        table.PD_SrcTurnOnRequestVbus = sourceRequested;
+        table.PD_SrcTurnOffVbus = sourceOff;
+        table.PD_SnkDrawTypeCVbus = sinkDefault;
+        table.PD_SnkDrawRequestVbus = sinkRequested;
+        table.PD_SnkStopDrawVbus = sinkOff;
+        return table;
+    }();
     return PD_InstanceInit(&handle_, callback, &callbacks, this, &config_) == kStatus_PD_Success;
 }
 
@@ -102,7 +105,9 @@ void Ptn5110::poll()
     {
         // A failed native command may omit the VDM result. Retire the shared transaction.
         pd_svdm_command_result_t timeout{};
+        timeout.vdmHeader.structuredVdmHeaderVal = pendingHeader_;
         timeout.vdmCommand = uint8_t(pendingHeader_ & 31u);
+        timeout.vdoSop = uint8_t(pendingSop_);
         timeout.vdmCommandResult = kCommandResult_Error;
         completeMode(false, timeout);
     }
@@ -236,12 +241,17 @@ void Ptn5110::receiveMode(pd_svdm_command_request_t& request)
             if (count || svid != modeUsbIfSvid)
                 break;
             const auto response = modeSvids();
-            for (unsigned i = 0; i < response.count; i += 2)
-                words_[i / 2] = uint32_t(response.svids[i]) << 16 | response.svids[i + 1];
-            if (response.count < 12 && !(response.count & 1))
-                words_[response.count / 2] = 0;
-            request.vdoCount = response.count == 12 ? 6 : response.count / 2 + 1;
-            ack = response.count != 0;
+            const unsigned count = response.count <= 12U ? response.count : 12U;
+            const unsigned words = count == 12U ? 6U : count / 2U + 1U;
+            for (unsigned index = 0; index < 6U && index < words; ++index)
+            {
+                const unsigned first = index * 2U;
+                const uint16_t high = first < count ? response.svids[first] : 0U;
+                const uint16_t low = first + 1U < count ? response.svids[first + 1U] : 0U;
+                words_[index] = uint32_t(high) << 16 | low;
+            }
+            request.vdoCount = uint8_t(words);
+            ack = count != 0U;
             break;
         }
         case modeDiscoverModes:
@@ -284,7 +294,11 @@ void Ptn5110::receiveMode(pd_svdm_command_request_t& request)
 
 void Ptn5110::completeMode(bool success, const pd_svdm_command_result_t& result)
 {
-    if (!pendingHeader_ || (pendingHeader_ & 31u) != result.vdmCommand)
+    // SVID, object position and command identify the exchange on the pending SOP.
+    constexpr uint32_t exchangeMask = 0xffff071fu;
+    if (!pendingHeader_ || (pendingHeader_ & 31u) != result.vdmCommand ||
+        result.vdoSop != uint8_t(pendingSop_) ||
+        ((pendingHeader_ ^ result.vdmHeader.structuredVdmHeaderVal) & exchangeMask) != 0U)
         return;
 
     const auto request = pendingHeader_;
@@ -421,10 +435,31 @@ pd_status_t Ptn5110::callback(void* context, uint32_t event, void* data)
 
 pd_status_t Ptn5110::powerPath(bool source, bool sink)
 {
-    if (board_.source5v && !board_.source5v(source))
+    if (!source)
+    {
+        const bool supplyOff = !board_.source5v || board_.source5v(false);
+        pd_ptn5110_ctrl_pin_t target{0, uint8_t(sink && supplyOff)};
+        const auto status = PD_Control(handle_, PD_CONTROL_PHY_POWER_PIN, &target);
+        return supplyOff ? status : kStatus_PD_Error;
+    }
+
+    pd_ptn5110_ctrl_pin_t off{};
+    if (!board_.source5v || !board_.source5v(true))
+    {
+        (void)PD_Control(handle_, PD_CONTROL_PHY_POWER_PIN, &off);
+        if (board_.source5v)
+            (void)board_.source5v(false);
         return kStatus_PD_Error;
-    pd_ptn5110_ctrl_pin_t set{uint8_t(source), uint8_t(sink)};
-    return PD_Control(handle_, PD_CONTROL_PHY_POWER_PIN, &set);
+    }
+
+    pd_ptn5110_ctrl_pin_t enable{1, 0};
+    const auto status = PD_Control(handle_, PD_CONTROL_PHY_POWER_PIN, &enable);
+    if (status != kStatus_PD_Success)
+    {
+        (void)PD_Control(handle_, PD_CONTROL_PHY_POWER_PIN, &off);
+        (void)board_.source5v(false);
+    }
+    return status;
 }
 
 pd_status_t Ptn5110::sourceDefault(void* context, uint8_t)

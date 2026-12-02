@@ -78,8 +78,9 @@ void DPM_Init(DevicePolicyPtr_t *dpm);
  * @brief Adds port to the list of ports managed by dpm
  * @param[in,out] dpm Policy manager with a free slot in its NUM_PORTS table.
  * @param[in] port Port kept by pointer for the lifetime of the registration.
+ * @return True when a free slot accepted the port.
  */
-void DPM_AddPort(DevicePolicyPtr_t dpm, Port_t *port);
+FSC_BOOL DPM_AddPort(DevicePolicyPtr_t dpm, Port_t *port);
 
 /**
  * @brief Get source cap header for the port object.

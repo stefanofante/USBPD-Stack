@@ -89,6 +89,8 @@ class AlternateModePolicy
 
     /** @brief Release via the concrete adapter before destroying the policy. */
     virtual ~AlternateModePolicy() = default;
+    AlternateModePolicy(const AlternateModePolicy&) = delete;
+    AlternateModePolicy& operator=(const AlternateModePolicy&) = delete;
 
     /**
      * @brief Request DisplayPort discovery as a DFP with a free SBU route.
@@ -498,6 +500,8 @@ class AlternateModePolicy
     const AlternateModeBackends alternate_; ///< Board profiles for extra SVIDs.
     AlternateModeResult altResult_{}; ///< Last immediate decision or completed transaction.
     AlternateModeStatus profileExitResult_ = AlternateModeStatus::Exited; ///< Reported after cable cleanup.
+    AlternateModeHardware* profileBackend_ = nullptr; ///< Board route pinned from admission through exit.
+    uint16_t profileSvid_ = 0; ///< SVID captured at admission for response correlation.
     AlternateMode profileMode_ = AlternateMode::None; ///< Mode owning the extra route.
     ProfilePhase profilePhase_ = ProfilePhase::Idle; ///< Next request or active profile state.
     AlternateModeEnter profileEnter_{}; ///< Payload staged for the partner Enter Mode.

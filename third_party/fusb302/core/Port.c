@@ -47,13 +47,13 @@ static void SetPortDefaultConfiguration(Port_t *port);
  * port — Port whose configuration, controller state or software registers are
  *     updated.
  */
-void InitializeRegisters(Port_t *port);
+static FSC_BOOL InitializeRegisters(Port_t *port);
 /*
  * Reset Type-C connection, CC debounce and current bookkeeping.
  * port — Port whose configuration, controller state or software registers are
  *     updated.
  */
-void InitializeTypeCVariables(Port_t *port);
+static FSC_BOOL InitializeTypeCVariables(Port_t *port);
 /*
  * Reset protocol states, message counters and FIFO bookkeeping.
  * port — Port whose configuration, controller state or software registers are
@@ -73,7 +73,7 @@ void InitializePDPolicyVariables(Port_t *port);
  *     register cache.
  * i2cAddr — Seven-bit FUSB302 address for the installed controller.
  */
-void PortInit(Port_t *port, FSC_U8 i2cAddr)
+FSC_BOOL PortInit(Port_t *port, FSC_U8 i2cAddr)
 {
     FSC_U8 i;
 
@@ -82,8 +82,8 @@ void PortInit(Port_t *port, FSC_U8 i2cAddr)
     port->PdRevSop = port->PortConfig.PdRevPreferred;
     port->PdRevCable = port->PortConfig.PdRevPreferred;
     SetPortDefaultConfiguration(port);
-    InitializeRegisters(port);
-    InitializeTypeCVariables(port);
+    if (!InitializeRegisters(port) || !InitializeTypeCVariables(port))
+        return FALSE;
     InitializePDProtocolVariables(port);
     InitializePDPolicyVariables(port);
 
@@ -104,6 +104,7 @@ void PortInit(Port_t *port, FSC_U8 i2cAddr)
     {
       TimerDisable(port->Timers[i]);
     }
+    return TRUE;
 }
 
 /*
@@ -241,33 +242,57 @@ static void SetPortDefaultConfiguration(Port_t *port)
  * @param[in,out] port Port whose configuration, controller state or software registers are
  *     updated.
  */
-void InitializeRegisters(Port_t *port)
+static FSC_BOOL InitializeRegisters(Port_t *port)
 {
     FSC_U8 reset = 0x01;
-    DeviceWrite(port->I2cAddr, regReset, 1, &reset);
+    if (!DeviceWrite(port->I2cAddr, regReset, 1, &reset))
+        return FALSE;
 
-    DeviceRead(port->I2cAddr, regDeviceID, 1, &port->Registers.DeviceID.byte);
-    DeviceRead(port->I2cAddr, regSwitches0,1,&port->Registers.Switches.byte[0]);
-    DeviceRead(port->I2cAddr, regSwitches1,1,&port->Registers.Switches.byte[1]);
-    DeviceRead(port->I2cAddr, regMeasure, 1, &port->Registers.Measure.byte);
-    DeviceRead(port->I2cAddr, regSlice, 1, &port->Registers.Slice.byte);
-    DeviceRead(port->I2cAddr, regControl0, 1, &port->Registers.Control.byte[0]);
-    DeviceRead(port->I2cAddr, regControl1, 1, &port->Registers.Control.byte[1]);
-    DeviceRead(port->I2cAddr, regControl2, 1, &port->Registers.Control.byte[2]);
-    DeviceRead(port->I2cAddr, regControl3, 1, &port->Registers.Control.byte[3]);
-    DeviceRead(port->I2cAddr, regMask, 1, &port->Registers.Mask.byte);
-    DeviceRead(port->I2cAddr, regPower, 1, &port->Registers.Power.byte);
-    DeviceRead(port->I2cAddr, regReset, 1, &port->Registers.Reset.byte);
-    DeviceRead(port->I2cAddr, regOCPreg, 1, &port->Registers.OCPreg.byte);
-    DeviceRead(port->I2cAddr, regMaska, 1, &port->Registers.MaskAdv.byte[0]);
-    DeviceRead(port->I2cAddr, regMaskb, 1, &port->Registers.MaskAdv.byte[1]);
-    DeviceRead(port->I2cAddr, regStatus0a, 1, &port->Registers.Status.byte[0]);
-    DeviceRead(port->I2cAddr, regStatus1a, 1, &port->Registers.Status.byte[1]);
-    DeviceRead(port->I2cAddr, regInterrupta, 1,&port->Registers.Status.byte[2]);
-    DeviceRead(port->I2cAddr, regInterruptb, 1,&port->Registers.Status.byte[3]);
-    DeviceRead(port->I2cAddr, regStatus0, 1, &port->Registers.Status.byte[4]);
-    DeviceRead(port->I2cAddr, regStatus1, 1, &port->Registers.Status.byte[5]);
-    DeviceRead(port->I2cAddr, regInterrupt, 1, &port->Registers.Status.byte[6]);
+    if (!DeviceRead(port->I2cAddr, regDeviceID, 1, &port->Registers.DeviceID.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regSwitches0,1,&port->Registers.Switches.byte[0]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regSwitches1,1,&port->Registers.Switches.byte[1]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regMeasure, 1, &port->Registers.Measure.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regSlice, 1, &port->Registers.Slice.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regControl0, 1, &port->Registers.Control.byte[0]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regControl1, 1, &port->Registers.Control.byte[1]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regControl2, 1, &port->Registers.Control.byte[2]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regControl3, 1, &port->Registers.Control.byte[3]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regMask, 1, &port->Registers.Mask.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regPower, 1, &port->Registers.Power.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regReset, 1, &port->Registers.Reset.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regOCPreg, 1, &port->Registers.OCPreg.byte))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regMaska, 1, &port->Registers.MaskAdv.byte[0]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regMaskb, 1, &port->Registers.MaskAdv.byte[1]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regStatus0a, 1, &port->Registers.Status.byte[0]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regStatus1a, 1, &port->Registers.Status.byte[1]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regInterrupta, 1,&port->Registers.Status.byte[2]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regInterruptb, 1,&port->Registers.Status.byte[3]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regStatus0, 1, &port->Registers.Status.byte[4]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regStatus1, 1, &port->Registers.Status.byte[5]))
+        return FALSE;
+    if (!DeviceRead(port->I2cAddr, regInterrupt, 1, &port->Registers.Status.byte[6]))
+        return FALSE;
+    return TRUE;
 }
 
 /**
@@ -275,27 +300,33 @@ void InitializeRegisters(Port_t *port)
  * @param[in,out] port Port whose configuration, controller state or software registers are
  *     updated.
  */
-void InitializeTypeCVariables(Port_t *port)
+static FSC_BOOL InitializeTypeCVariables(Port_t *port)
 {
     port->Registers.Mask.byte = 0xFF;
-    DeviceWrite(port->I2cAddr, regMask, 1, &port->Registers.Mask.byte);
+    if (!DeviceWrite(port->I2cAddr, regMask, 1, &port->Registers.Mask.byte))
+        return FALSE;
     port->Registers.MaskAdv.byte[0] = 0xFF;
-    DeviceWrite(port->I2cAddr, regMaska, 1, &port->Registers.MaskAdv.byte[0]);
+    if (!DeviceWrite(port->I2cAddr, regMaska, 1, &port->Registers.MaskAdv.byte[0]))
+        return FALSE;
     port->Registers.MaskAdv.M_GCRCSENT = 1;
-    DeviceWrite(port->I2cAddr, regMaskb, 1, &port->Registers.MaskAdv.byte[1]);
+    if (!DeviceWrite(port->I2cAddr, regMaskb, 1, &port->Registers.MaskAdv.byte[1]))
+        return FALSE;
 
     /* Enable interrupt Pin */
     port->Registers.Control.INT_MASK = 0;
-    DeviceWrite(port->I2cAddr, regControl0, 1,&port->Registers.Control.byte[0]);
+    if (!DeviceWrite(port->I2cAddr, regControl0, 1,&port->Registers.Control.byte[0]))
+        return FALSE;
 
     /* These two control values allow detection of Ra-Ra or Ra-Open.
      * Enabling them will allow some corner case devices to connect where
      * they might not otherwise.
      */
     port->Registers.Control.TOG_RD_ONLY = 0;
-    DeviceWrite(port->I2cAddr, regControl2, 1,&port->Registers.Control.byte[2]);
+    if (!DeviceWrite(port->I2cAddr, regControl2, 1,&port->Registers.Control.byte[2]))
+        return FALSE;
     port->Registers.Control4.TOG_USRC_EXIT = 0;
-    DeviceWrite(port->I2cAddr, regControl4, 1, &port->Registers.Control4.byte);
+    if (!DeviceWrite(port->I2cAddr, regControl4, 1, &port->Registers.Control4.byte))
+        return FALSE;
 
     port->TCIdle = TRUE;
     port->SMEnabled = FALSE;
@@ -316,6 +347,7 @@ void InitializeTypeCVariables(Port_t *port)
 #ifdef FSC_DEBUG
     InitializeStateLog(&port->TypeCStateLog);
 #endif /* FSC_DEBUG */
+    return TRUE;
 }
 
 /**

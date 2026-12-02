@@ -136,7 +136,14 @@ pd_status_t PDPTN5110_Init(pd_handle pdHandle)
         (void)PD_I2cDeinit(pdInstance->i2cHandle);
         return kStatus_PD_Error;
     }
-    (void)HAL_GpioInstallCallback(&pdInstance->gpioAlertHandle[0], PD_PTN5110IsrFunction, pdInstance);
+#if !defined(USBPD_PORT_POLLING)
+    if (HAL_GpioInstallCallback(&pdInstance->gpioAlertHandle[0], PD_PTN5110IsrFunction, pdInstance) !=
+        kStatus_HAL_GpioSuccess)
+    {
+        (void)PDPTN5110_Deinit(pdInstance);
+        return kStatus_PD_Error;
+    }
+#endif
 
     if (PDPTN5110_HalInit(pdInstance) != kStatus_PD_Success)
     {
@@ -288,8 +295,7 @@ pd_status_t PDPTN5110_Control(pd_handle pdHandle, pd_phy_control_t control, void
 
         /* pd_ptn5110_ctrl_pin_t* */
         case PD_PHY_CONTROL_POWER_PIN:
-            PDPTN5110_ControlVbusSourceOrSink(pdInstance, (pd_ptn5110_ctrl_pin_t *)param);
-            break;
+            return PDPTN5110_ControlVbusSourceOrSink(pdInstance, (const pd_ptn5110_ctrl_pin_t *)param);
 
         case PD_PHY_CONNECT_SET_CC_ORIENTATION:
             PDPTN5110_ConnectSetCCOrientaion(pdInstance, *((pd_cc_type_t *)param));
@@ -508,8 +514,10 @@ pd_status_t PDPTN5110_Receive(pd_handle pdHandle, uint8_t startOfPacketMask, uin
         pdInstance->pendingMsg = 0;
 
         /* rxLength exclude RECEIVE_BYTE_COUNT and RX_BUF_FRAME_TYPE, so plus 2 here. */
-        (void)memcpy(buffer, (uint8_t *)&pdInstance->receivingDataCache[0],
-                     (uint32_t)pdInstance->cacheRxResult.rxLength + 2U);
+        const size_t cachedLength = (size_t)pdInstance->cacheRxResult.rxLength + 2U;
+        if (cachedLength > PDPTN5110_ReceiveCapacity(pdInstance, buffer))
+            return kStatus_PD_Error;
+        (void)memcpy(buffer, pdInstance->receivingDataCache, cachedLength);
         PD_Notify(pdInstance, PD_PHY_EVENT_RECEIVE_COMPLETE, (void *)&(pdInstance->cacheRxResult));
 
         return kStatus_PD_Success;
@@ -815,8 +823,9 @@ pd_status_t Reg_BusWriteBlockFun(pd_instance_t *pdInstance, uint32_t reg, uint32
 void Reg_BusModifyByteFieldFun(pd_instance_t *pdInstance, uint32_t reg, uint16_t mask, uint8_t updateVal)
 {
     uint8_t regVal = 0xFFU;
-    (void)PD_I2cReadBlocking(pdInstance->i2cHandle, ((pd_phy_config_t *)pdInstance->pdConfig->phyConfig)->slaveAddress,
-                             reg, 1, &regVal, 1);
+    if (PD_I2cReadBlocking(pdInstance->i2cHandle, ((pd_phy_config_t *)pdInstance->pdConfig->phyConfig)->slaveAddress,
+                           reg, 1, &regVal, 1) != kStatus_PD_Success)
+        return;
     regVal = (uint8_t)((((uint32_t)updateVal) & ((uint32_t)mask)) | ((uint32_t)regVal & ~((uint32_t)mask)));
     (void)PD_I2cWriteBlocking(pdInstance->i2cHandle, ((pd_phy_config_t *)pdInstance->pdConfig->phyConfig)->slaveAddress,
                               reg, 1, &regVal, 1);
@@ -826,8 +835,9 @@ void Reg_BusModifyByteFieldFun(pd_instance_t *pdInstance, uint32_t reg, uint16_t
 void Reg_BusModifyWordFieldFun(pd_instance_t *pdInstance, uint32_t reg, uint16_t mask, uint16_t updateVal)
 {
     uint16_t regVal = 0xFFFFU;
-    (void)PD_I2cReadBlocking(pdInstance->i2cHandle, ((pd_phy_config_t *)pdInstance->pdConfig->phyConfig)->slaveAddress,
-                             reg, 1, (uint8_t *)&regVal, 2);
+    if (PD_I2cReadBlocking(pdInstance->i2cHandle, ((pd_phy_config_t *)pdInstance->pdConfig->phyConfig)->slaveAddress,
+                           reg, 1, (uint8_t *)&regVal, 2) != kStatus_PD_Success)
+        return;
     regVal = (uint16_t)((((uint32_t)updateVal) & ((uint32_t)mask)) | ((uint32_t)regVal & ~((uint32_t)mask)));
     (void)PD_I2cWriteBlocking((pdInstance)->i2cHandle,
                               ((pd_phy_config_t *)pdInstance->pdConfig->phyConfig)->slaveAddress, reg, 1,

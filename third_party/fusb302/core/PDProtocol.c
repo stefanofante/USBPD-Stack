@@ -239,6 +239,9 @@ void ProtocolGetRxPacket(Port_t *port, FSC_BOOL HeaderReceived)
     FSC_U32 i = 0, j = 0;
     FSC_U8 data[4];
 
+    FSC_U8 remaining = 8U; /* Limit consecutive FIFO frames handled by one protocol call. */
+
+read_next:
     port->ProtocolMsgRxPending = FALSE;
 
     TimerDisable(&port->ProtocolTimer);
@@ -358,8 +361,12 @@ void ProtocolGetRxPacket(Port_t *port, FSC_BOOL HeaderReceived)
         port->PDTxStatus = txSuccess;
         port->ProtocolMsgRx = FALSE;
 
-        ProtocolGetRxPacket(port, FALSE);
-
+        if (--remaining != 0U)
+        {
+            HeaderReceived = FALSE;
+            goto read_next;
+        }
+        port->ProtocolMsgRxPending = TRUE;
         return;
     }
     else if (port->PolicyRxHeader.NumDataObjects > 0)
@@ -412,6 +419,13 @@ void ProtocolGetRxPacket(Port_t *port, FSC_BOOL HeaderReceived)
 
                     if (port->ExtRxHeader.ReqChunk == 0)
                     {
+                        if (port->ExtChunkOffset >= sizeof(port->ExtMsgBuffer))
+                        {
+                            port->ExtTxOrRx = NoXfer;
+                            port->ProtocolMsgRx = FALSE;
+                            port->ProtocolState = PRLIdle;
+                            return;
+                        }
                         port->ExtMsgBuffer[port->ExtChunkOffset++] =
                                 port->ProtocolRxBuffer[j + (i << 2)];
                     }
@@ -681,10 +695,21 @@ void ProtocolTransmitMessage(Port_t *port)
             DPM_Retries(port, port->ProtocolMsgTxSop);
     port->Registers.Control.AUTO_RETRY = 1;
 
-    DeviceWrite(port->I2cAddr, regControl3, 1,&port->Registers.Control.byte[3]);
+    if (!DeviceWrite(port->I2cAddr, regControl3, 1, &port->Registers.Control.byte[3]))
+    {
+        port->DoTxFlush = TRUE;
+        port->PDTxStatus = txAbort;
+        return;
+    }
     port->Registers.Control.TX_START = 1;
-    DeviceWrite(port->I2cAddr, regControl0, 1,&port->Registers.Control.byte[0]);
+    const FSC_BOOL started = DeviceWrite(port->I2cAddr, regControl0, 1, &port->Registers.Control.byte[0]);
     port->Registers.Control.TX_START = 0;
+    if (!started)
+    {
+        port->DoTxFlush = TRUE;
+        port->PDTxStatus = txAbort;
+        return;
+    }
 
     /* Set the transmitter status to busy */
     port->PDTxStatus = txBusy;
@@ -1235,7 +1260,7 @@ FSC_U8 ReadUSBPDBuffer(Port_t *port, FSC_U8* pData, FSC_U8 bytesAvail)
     bytesRead = 0;
     msgSize = GetNextUSBPDMessageSize(port);
 
-    while (msgSize != 0 && msgSize < bytesAvail)
+    while (msgSize != 0 && msgSize <= bytesAvail)
     {
         for (i = 0; i < msgSize; i++)
         {

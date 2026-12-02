@@ -396,7 +396,8 @@ void PD_MsgReceived(pd_instance_t *pdInstance, pd_phy_rx_result_t *rxResult)
 {
     pd_msg_header_t msgHeader;
 
-    if (pdInstance->receiveState == 1U)
+    if (pdInstance->receiveState == 1U && rxResult->rxResultStatus == kStatus_PD_Success &&
+        rxResult->rxLength >= 2U && (unsigned)rxResult->rxSop <= (unsigned)kPD_MsgSOPpDbg)
     {
         msgHeader.msgHeaderVal =
             USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(((uint8_t *)pdInstance->receivingDataBuffer + 2U));
@@ -520,8 +521,9 @@ void PD_MsgReceive(pd_instance_t *pdInstance)
 #endif
         }
         pdInstance->receiveState = 1;
-        (void)pdInstance->phyInterface->pdPhyReceive(pdInstance, pdInstance->pendingSOP,
-                                                     (uint8_t *)&pdInstance->receivingDataBuffer[0]);
+        if (pdInstance->phyInterface->pdPhyReceive(pdInstance, pdInstance->pendingSOP,
+                                                    (uint8_t *)pdInstance->receivingDataBuffer) != kStatus_PD_Success)
+            pdInstance->receiveState = 0U;
     }
 }
 

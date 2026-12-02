@@ -154,10 +154,12 @@ AlternateModeResult AlternateModePolicy::requestAlternateMode(AlternateMode mode
         return report(startDisplayPort(mode == AlternateMode::DisplayPort ? modeDisplayPortSvid : modeVirtualLinkSvid) ?
                       AlternateModeStatus::Accepted : AlternateModeStatus::Unavailable, mode);
 
-    const auto* backend = profile(mode);
+    auto* backend = profile(mode);
     if (!backend || !backend->supports(true) || !supportsMode(mode))
         return report(AlternateModeStatus::Unavailable, mode);
 
+    profileBackend_ = backend;
+    profileSvid_ = backend->svid();
     profileMode_ = mode;
     setProfilePhase(ProfilePhase::Identity);
     return report(AlternateModeStatus::Accepted, mode);
@@ -179,10 +181,10 @@ AlternateModeResult AlternateModePolicy::releaseAlternateMode(AlternateMode mode
         return report(exitApplicationMode() ? AlternateModeStatus::Accepted : AlternateModeStatus::Busy, mode);
     if (mode == AlternateMode::DisplayPort || mode == AlternateMode::VirtualLink)
         return report(exitDisplayPortMode() ? AlternateModeStatus::Accepted : AlternateModeStatus::Busy, mode);
-    if (profilePhase_ != ProfilePhase::Active)
+    if (profilePhase_ != ProfilePhase::Active || !profileBackend_)
         return report(AlternateModeStatus::Busy, mode);
 
-    profile(mode)->disable();
+    profileBackend_->disable();
     setProfilePhase(ProfilePhase::Exit);
     return report(AlternateModeStatus::Accepted, mode);
 }
@@ -199,8 +201,10 @@ void AlternateModePolicy::setProfilePhase(ProfilePhase phase)
 void AlternateModePolicy::finishProfile(AlternateModeStatus status, bool recover)
 {
     const auto mode = profileMode_;
-    if (auto* backend = profile(mode))
-        backend->disable();
+    if (profileBackend_)
+        profileBackend_->disable();
+    profileBackend_ = nullptr;
+    profileSvid_ = 0;
     profileMode_ = AlternateMode::None;
     profileIndex_ = cableIndex_ = profilePages_ = 0;
     cableEntered_ = cableSecondEntered_ = false;
@@ -224,7 +228,7 @@ void AlternateModePolicy::tickProfile()
     const auto phase = profilePhase_;
     const bool ready = modeLink().ready;
     bool queued = false;
-    const auto svid = profile(profileMode_)->svid();
+    const auto svid = profileSvid_;
     if (ready)
     {
         switch (phase)
@@ -320,7 +324,7 @@ bool AlternateModePolicy::profileSvids(bool success, ModeSop sop, const ModeSvid
         sop != (cable ? ModeSop::Cable : ModeSop::Partner))
         return false;
 
-    const auto svid = profile(profileMode_)->svid();
+    const auto svid = profileSvid_;
     if (success)
     {
         for (unsigned i = 0; i < info.count && i < 12; ++i)
@@ -362,8 +366,8 @@ bool AlternateModePolicy::profileModes(bool success, ModeSop sop, const ModeObje
         sop != (cable ? ModeSop::Cable : ModeSop::Partner))
         return false;
 
-    auto* backend = profile(profileMode_);
-    if (success && modes.svid == backend->svid())
+    auto* backend = profileBackend_;
+    if (backend && success && modes.svid == profileSvid_)
     {
         for (unsigned i = 0; i < modes.count && i < 6; ++i)
         {
@@ -431,28 +435,27 @@ bool AlternateModePolicy::onAlternateEntry(uint16_t svid, uint32_t index,
     if (!routeAvailable() || (mode == AlternateMode::Thunderbolt3 &&
         (!enter.hasVdo || !tbtCableMode(enter.vdo))))
         return false;
-    if (!backend->prepare(false, modeLink().flipped, enter) || !backend->enable())
-    {
-        backend->disable();
-        report(AlternateModeStatus::HardwareFailure, mode);
-        return false;
-    }
-
+    profileBackend_ = backend;
+    profileSvid_ = svid;
     profileMode_ = mode;
     profileIndex_ = static_cast<uint8_t>(index);
     setProfilePhase(ProfilePhase::Enter);
-    return true;
+    if (backend->prepare(false, modeLink().flipped, enter) && backend->enable())
+        return true;
+
+    finishProfile(AlternateModeStatus::HardwareFailure);
+    return false;
 }
 
 /* A responder releases the route now but keeps ownership through the exit ACK. */
 bool AlternateModePolicy::onAlternateExit(uint16_t svid, uint32_t index)
 {
     if (!modeLink().contracted || modeLink().dfp ||
-        profilePhase_ != ProfilePhase::Active || profileForSvid(svid) != profileMode_ ||
+        profilePhase_ != ProfilePhase::Active || !profileBackend_ || svid != profileSvid_ ||
         (index != profileIndex_ && index != 7u))
         return false;
 
-    profile(profileMode_)->disable();
+    profileBackend_->disable();
     setProfilePhase(ProfilePhase::Exit);
     return true;
 }
@@ -462,7 +465,7 @@ bool AlternateModePolicy::onAlternateModeResult(uint16_t svid, uint32_t index,
                                         bool entering, bool success)
 {
     if (!modeLink().contracted || !modeLink().dfp || !profilePending_ ||
-        profileMode_ == AlternateMode::None || profileForSvid(svid) != profileMode_)
+        !profileBackend_ || svid != profileSvid_)
         return false;
     const auto phase = profilePhase_;
     const bool cable = phase == ProfilePhase::CableEnter || phase == ProfilePhase::CableEnterSecond ||
@@ -501,14 +504,14 @@ bool AlternateModePolicy::onAlternateModeResult(uint16_t svid, uint32_t index,
             break;
         case ProfilePhase::Enter:
             setModeEntered(true);
-            if (profile(profileMode_)->enable())
+            if (profileBackend_->enable())
             {
                 setProfilePhase(ProfilePhase::Active);
                 report(AlternateModeStatus::Active, profileMode_);
             }
             else
             {
-                profile(profileMode_)->disable();
+                profileBackend_->disable();
                 profileExitResult_ = AlternateModeStatus::HardwareFailure;
                 setProfilePhase(ProfilePhase::Exit);
             }
@@ -535,7 +538,7 @@ bool AlternateModePolicy::onAlternateModeResult(uint16_t svid, uint32_t index,
 void AlternateModePolicy::onAlternateMessageSent(uint16_t svid, uint8_t command, bool success)
 {
     if (!modeLink().contracted || modeLink().dfp || profileMode_ == AlternateMode::None ||
-        profileForSvid(svid) != profileMode_)
+        svid != profileSvid_)
         return;
     if (command == modeEnter && profilePhase_ == ProfilePhase::Enter)
     {
@@ -591,18 +594,21 @@ ModeSvids AlternateModePolicy::modeSvids(uint16_t applicationSvid) const
         if (dpAdvertised)
             info.svids[info.count++] = modeDisplayPortSvid;
     }
-    if (applicationSvid)
+    if (applicationSvid && applicationSvid != modeUsbIfSvid && applicationSvid != modeDisplayPortSvid &&
+        applicationSvid != modeVirtualLinkSvid && applicationSvid != modeThunderboltSvid)
         info.svids[info.count++] = applicationSvid;
     if (!tbtAdvertised && dpAdvertised)
         info.svids[info.count++] = modeDisplayPortSvid;
     if (displayPortModeVdo(modeVirtualLinkSvid))
         info.svids[info.count++] = modeVirtualLinkSvid;
-    for (auto mode : {AlternateMode::Hdmi, AlternateMode::Mhl})
-    {
+    const auto addProfile = [&](AlternateMode mode) {
         const auto* backend = profile(mode);
-        if (backend && backend->supports(false) && supportsMode(mode))
+        if (backend && backend->supports(false) && supportsMode(mode) &&
+            backend->svid() != applicationSvid)
             info.svids[info.count++] = backend->svid();
-    }
+    };
+    addProfile(AlternateMode::Hdmi);
+    addProfile(AlternateMode::Mhl);
     return info;
 }
 

@@ -24,13 +24,8 @@
  ******************************************************************************/
 
 static void PDPTN5110_MsgHalClearAnyPendingMessage(pd_instance_t *pdInstance);
-static void PDPTN5110_MsgHalRcvdControlDataOrChunked(pd_instance_t *pdInstance,
-                                                     uint8_t *dest,
-                                                     pd_phy_rx_result_t *rxResult);
-#if defined(PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
-static void PDPTN5110_MsgHalRcvdExtMsgUnChunked(pd_instance_t *pdInstance, uint8_t *dst, pd_phy_rx_result_t *rxResult);
-#endif
-static void PDPTN5110_MsgHalRxReceiveBuffer(pd_instance_t *pdInstance, uint8_t *dest, pd_phy_rx_result_t *rxResult);
+static void PDPTN5110_MsgHalRxReceiveBuffer(pd_instance_t *pdInstance, uint8_t *dest, size_t capacity,
+                                           pd_phy_rx_result_t *rxResult);
 
 /*******************************************************************************
  * Variables
@@ -345,192 +340,175 @@ pd_status_t PDPTN5110_MsgHalSendUnchunked(pd_instance_t *pdInstance, uint8_t sop
  *
  * @return None.
  */
-static void PDPTN5110_MsgHalRcvdControlDataOrChunked(pd_instance_t *pdInstance,
-                                                     uint8_t *dest,
-                                                     pd_phy_rx_result_t *rxResult)
+static bool PDPTN5110_MsgHalRcvdControlDataOrChunked(pd_instance_t *pdInstance, uint8_t *dest,
+                                                       size_t capacity, uint16_t *length)
 {
-    uint8_t bytes = dest[0];
+    const uint8_t bytes = dest[0] > 31U ? 31U : dest[0];
+    if (bytes < 3U || (size_t)bytes + 1U > capacity)
+        return false;
 
-    if (bytes > 31U) /* 1 byte frame type + 2 byte message header + 0(min)~7(max) data object(4 byte) */
-    {
-        bytes = 31U;
-    }
-
-    if (bytes > 3U) /* if not data object, exit */
+    if (bytes > 3U)
     {
         if (Reg_CacheRead(pdInstance, GLOBAL, pd_interface_rev) >= PD_INTERFACE_REV2VER1)
         {
-            /* Reset and re-read from start - TODO - avoid this by doing byte read to READABLE_BYTE_COUNT */
-            Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_RESETRECEIVEBUFFER);
-            (void)Reg_BusReadBlock(pdInstance, receive_byte_count, (uint32_t)bytes + 1U, dest);
+            uint8_t reset = TCPC_RESETRECEIVEBUFFER;
+            if (Reg_BusWriteBlock(pdInstance, &reset, 1, command) != kStatus_PD_Success ||
+                Reg_BusReadBlock(pdInstance, receive_byte_count, (uint32_t)bytes + 1U, dest) != kStatus_PD_Success)
+                return false;
         }
-        else
+        else if (Reg_BusReadBlock(pdInstance, rx_buf_obj1, (uint32_t)bytes - 3U, dest + 4U) !=
+                 kStatus_PD_Success)
         {
-            (void)Reg_BusReadBlock(pdInstance, rx_buf_obj1, (uint32_t)bytes - 3U, dest + 4U);
+            return false;
         }
     }
-    if (bytes >= 1U)
-    {
-        rxResult->rxLength       = (uint16_t)bytes - 1U;
-        rxResult->rxResultStatus = kStatus_PD_Success;
-    }
-    else
-    {
-        rxResult->rxResultStatus = kStatus_PD_Error;
-    }
+
+    *length = (uint16_t)bytes - 1U;
+    return true;
 }
 
 #if defined(PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
-/*!
- * @brief Receive the unchunked extended message in the receive buffer.
- *
- * This function is used to receive the unchunked extended message in the receive buffer.
- * This function is called by the function PDPTN5110_MsgHalRxReceiveBuffer.
- *
- * @param pdInstance      The pd handle. It equals the value returned from PD_InstanceInit.
- * @param dst             The receive buffer. The format of dst - 0-readable_byte_count, 1-rx_buf_frame_type,
- *                        2-MsgHeaderLowByte, 3-MsgHeaderHighByte, 4-Byte0, 5-Byte1, ..., N-ByteN.
- * @param rxResult        It is out parameter. Please refer to the enumeration pd_phy_rx_result_t.
- *
- * @return None.
+/**
+ * @brief Read an unchunked extended message into a capacity-checked receive buffer.
+ * @param pdInstance Initialized TCPC port.
+ * @param dst Buffer containing the first packet window and both PD headers.
+ * @param capacity Total buffer size in bytes, including the two PHY metadata bytes.
+ * @param initialLength Number of PD bytes received in the first window.
+ * @param payloadLength Expected USB PD extended-message data size, excluding headers.
+ * @return True when the complete extended message was read.
  */
-static void PDPTN5110_MsgHalRcvdExtMsgUnChunked(pd_instance_t *pdInstance, uint8_t *dst, pd_phy_rx_result_t *rxResult)
+static bool PDPTN5110_MsgHalRcvdExtMsgUnChunked(pd_instance_t *pdInstance, uint8_t *dst,
+                                              size_t capacity, uint16_t initialLength, uint16_t payloadLength)
 {
+    const size_t frameLength = (size_t)payloadLength + 6U;
+    if (payloadLength > 260U || frameLength > capacity)
+        return false;
+
     if (Reg_CacheRead(pdInstance, GLOBAL, pd_interface_rev) >= PD_INTERFACE_REV2VER1)
     {
-        /* Allow for MSG_HAL_RCVD_EXT_MSG_UNCHUNKED_PAD_BYTES to not match the TCPC2 requirements if
-         * another platform is added.*/
-        uint16_t total_bytes_received = 0;
-        uint8_t rx_buf_count          = dst[0];
-        uint8_t tmp_buf[2];
+        const uint8_t firstCount = dst[0];
+        uint8_t reset = TCPC_RESETRECEIVEBUFFER;
+        if (firstCount < 5U || (size_t)firstCount + 1U > capacity ||
+            Reg_BusWriteBlock(pdInstance, &reset, 1, command) != kStatus_PD_Success ||
+            Reg_BusReadBlock(pdInstance, receive_byte_count, (uint32_t)firstCount + 1U, dst) != kStatus_PD_Success)
+            return false;
 
-        /* Move to start of buffer */
-        Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_RESETRECEIVEBUFFER);
-        /* Returned data format is {readable_byte_count, frame type, data0, data1 ... dataN} */
-        /* Need to store data0 at dst[0], so read buffer from */
-        (void)Reg_BusReadBlock(pdInstance, receive_byte_count, (uint32_t)rx_buf_count + 1U, dst);
-        /* The readable byte count includes the frame type only when nonzero. */
-        if (rx_buf_count >= 1U)
+        size_t bytes = (size_t)firstCount + 1U;
+        if ((Reg_CacheRead(pdInstance, INTERRUPT_STATUS, alert) &
+             TCPC_ALERT_BEGINNING_SOP_MESSAGE_STATUS_MASK) != 0U)
         {
-            total_bytes_received += (uint16_t)rx_buf_count - 1U;
-        }
-
-        if ((Reg_CacheRead(pdInstance, INTERRUPT_STATUS, alert) & TCPC_ALERT_BEGINNING_SOP_MESSAGE_STATUS_MASK) != 0U)
-        {
-            uint16_t ClrValue = TCPC_ALERT_BEGINNING_SOP_MESSAGE_STATUS_MASK;
-
-            /* Move pointer to next location */
-            dst += rx_buf_count - 1U; /* Number of data bytes, remove the 1 byte count for frame type */
-
-            /* Save the bytes that are overwritten by {readable byte count, frame type} */
-            tmp_buf[0] = dst[0]; /* save last two bytes of previous buffer read */
-            tmp_buf[1] = dst[1]; /* which will get overwritten by readable_byte_count and frame_type of next read */
-
-            /* Move TCPC window to next region in buffer */
-            (void)Reg_BusWriteBlock(pdInstance, (uint8_t *)&ClrValue, 2, alert);
-
-            /* Re-read count */
-            (void)Reg_BusReadBlock(pdInstance, receive_byte_count, 1, &rx_buf_count);
-            total_bytes_received += (uint16_t)rx_buf_count - 1U;
-
-            /* Note: I am assuming that there is no need to limit
-             * read length to 132 bytes */
-            /* Should have finished reading ext message, but just in case
-             * Assume that receive_byte_count will be zero once ext message is completely read */
-            (void)Reg_BusReadBlock(pdInstance, receive_byte_count, (uint32_t)rx_buf_count + 1U, dst);
-
-            dst[0] = tmp_buf[0]; /* restore overwritten bytes */
-            dst[1] = tmp_buf[1];
-        }
-
-        rxResult->rxLength       = total_bytes_received;
-        rxResult->rxResultStatus = kStatus_PD_Success;
-    }
-    else
-    {
-        /* MEAD vendor defined method does not use padding. */
-        uint8_t i;
-        int16_t data_received;
-        int16_t data_remain;
-
-        dst += 2;
-        i                  = dst[2] & (uint8_t)PD_MSG_EXT_HEADER_DATA_SIZE_MASK;
-        data_received      = (int16_t)i;
-        rxResult->rxLength = (uint16_t)data_received + 2U + 2U; /* add ext header and normal header */
-        dst += (2 + 28);                                        /* head and first packet has been buffer */
-
-        /* %%% FIXME: These registers are different per-chip, needs Hal layer %%% */
-        if (data_received > 26)
-        {
-            /* need to use TCPC extended rx buffer */
-            data_remain = data_received - 26;
-            i           = 1;
-            while (data_remain > 0)
+            /* The second window begins with metadata that overlaps two bytes of the first window. */
+            uint16_t clear = TCPC_ALERT_BEGINNING_SOP_MESSAGE_STATUS_MASK;
+            uint8_t count = 0;
+            uint8_t *next = dst + bytes - 2U;
+            const uint8_t saved0 = next[0];
+            const uint8_t saved1 = next[1];
+            if (Reg_BusWriteBlock(pdInstance, (uint8_t *)&clear, 2, alert) != kStatus_PD_Success ||
+                Reg_BusReadBlock(pdInstance, receive_byte_count, 1, &count) != kStatus_PD_Success)
+                return false;
+            if (count != 0U)
             {
-                /* set ext_msg_index */
-                Reg_BusWriteByte(pdInstance, ptn5110_ext_msg_index, i);
-                /* copy data (30 bytes) from tcpc rx buffer */
-                (void)Reg_BusReadBlock(pdInstance, rx_buf_header, 30, dst);
-                data_remain -= 30;
-                dst += 30;
-                i++;
+                if ((size_t)count + 1U > capacity - (bytes - 2U) ||
+                    Reg_BusReadBlock(pdInstance, receive_byte_count, (uint32_t)count + 1U, next) !=
+                    kStatus_PD_Success)
+                    return false;
+                next[0] = saved0;
+                next[1] = saved1;
+                bytes += (size_t)count - 1U;
             }
-            Reg_BusWriteByte(pdInstance, ptn5110_ext_msg_index, 0);
         }
-        rxResult->rxResultStatus = kStatus_PD_Success;
+        return bytes >= frameLength;
     }
+
+    /* The older PTN5110 window has 26 payload bytes in the first packet. */
+    size_t written = frameLength < 32U ? frameLength : 32U;
+    if ((size_t)initialLength + 2U < written)
+        return false;
+    uint8_t window = 1U;
+    bool complete = true;
+    while (written < frameLength)
+    {
+        const size_t left = frameLength - written;
+        const uint32_t count = left < 30U ? (uint32_t)left : 30U;
+        if (Reg_BusWriteBlock(pdInstance, &window, 1, ptn5110_ext_msg_index) != kStatus_PD_Success ||
+            Reg_BusReadBlock(pdInstance, rx_buf_header, count, dst + written) != kStatus_PD_Success)
+        {
+            complete = false;
+            break;
+        }
+        written += count;
+        ++window;
+    }
+    if (window != 1U || !complete)
+    {
+        uint8_t initial = 0U;
+        complete = (Reg_BusWriteBlock(pdInstance, &initial, 1, ptn5110_ext_msg_index) ==
+                    kStatus_PD_Success) && complete;
+    }
+    return complete;
 }
 #endif
 
-/*!
- * @brief Receive message in the receive buffer.
- *
- * This function is used to receive message in the receive buffer.
- * This function is called by the function PDPTN5110_MsgHalReceiveCompleteCallback.
- *
- * @param pdInstance      The pd handle. It equals the value returned from PD_InstanceInit.
- * @param dest            The receive buffer. The format of dest - 0-readable_byte_count, 1-rx_buf_frame_type,
- *                        2-MsgHeaderLowByte, 3-MsgHeaderHighByte, 4-Byte0, 5-Byte1, ..., N-ByteN.
- * @param rxResult        It is out parameter. Please refer to the enumeration pd_phy_rx_result_t.
- *
- * @return None.
- */
-static void PDPTN5110_MsgHalRxReceiveBuffer(pd_instance_t *pdInstance, uint8_t *dest, pd_phy_rx_result_t *rxResult)
+size_t PDPTN5110_ReceiveCapacity(pd_instance_t *pdInstance, const uint8_t *buffer)
 {
+    if (buffer == (const uint8_t *)pdInstance->receivingData)
+        return sizeof(pdInstance->receivingData);
 #if defined(PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
-    pd_msg_header_t msgHeader;
-    pd_extended_msg_header_t extendMsgHeader;
+    if (buffer == (const uint8_t *)pdInstance->receivingChunkedData)
+        return sizeof(pdInstance->receivingChunkedData);
 #endif
+    return 0U;
+}
 
-    /* Reading the RECEIVE_BUFFER from TCPC will include 0-RECEIVE_BYTE_COUNT, 1-RX_BUF_FRAME_TYPE, */
-    /* 2-RX_BUF_HEADER_BYTE_0, 3-RX_BUF_HEADER_BYTE_1 */
-    (void)Reg_BusReadBlock(pdInstance, receive_byte_count, 4, dest);
+/**
+ * @brief Read and validate a PHY packet before publishing its length and SOP to the protocol.
+ * @param pdInstance Initialized TCPC port.
+ * @param dest Receive buffer with space for two PHY metadata bytes.
+ * @param capacity Total buffer size in bytes.
+ * @param[out] rxResult Validated packet information or receive error.
+ */
+static void PDPTN5110_MsgHalRxReceiveBuffer(pd_instance_t *pdInstance, uint8_t *dest, size_t capacity,
+                                         pd_phy_rx_result_t *rxResult)
+{
+    rxResult->rxSop = kPD_MsgSOPInvalid;
+    rxResult->rxLength = 0U;
+    rxResult->rxResultStatus = kStatus_PD_Error;
 
-    if (dest[0] < 3U) /* receive_byte_count < 3 */
+    uint16_t length = 0U;
+    if (capacity < 4U ||
+        Reg_BusReadBlock(pdInstance, receive_byte_count, 4, dest) != kStatus_PD_Success ||
+        dest[1] > (uint8_t)kPD_MsgSOPpDbg ||
+        !PDPTN5110_MsgHalRcvdControlDataOrChunked(pdInstance, dest, capacity, &length))
+        return;
+
+    pd_msg_header_t header;
+    header.msgHeaderVal = USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(dest + 2U);
+    if (header.bitFields.extended != 0U)
     {
-        rxResult->rxSop          = kPD_MsgSOPInvalid;
-        rxResult->rxLength       = 0U;
-        rxResult->rxResultStatus = kStatus_PD_Error;
+#if defined(PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
+        if (length < 4U)
+            return;
+        pd_extended_msg_header_t extended;
+        extended.extendedMsgHeaderVal = USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(dest + 4U);
+        if (extended.bitFields.chunked == 0U)
+        {
+            if (!PDPTN5110_MsgHalRcvdExtMsgUnChunked(pdInstance, dest, capacity, length,
+                                                        extended.bitFields.dataSize))
+                return;
+            length = extended.bitFields.dataSize + 4U;
+        }
+#else
+        return;
+#endif
+    }
+    else if (length != 2U + 4U * header.bitFields.NumOfDataObjs)
+    {
         return;
     }
-    else
-    {
-        rxResult->rxSop = (start_of_packet_t)dest[1]; /* rx_buf_frame_type */
-    }
 
-    PDPTN5110_MsgHalRcvdControlDataOrChunked(pdInstance, dest, rxResult);
-
-#if defined(PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
-    msgHeader.msgHeaderVal = USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(((uint8_t *)dest + 2));
-    if (msgHeader.bitFields.extended != 0U)
-    {
-        extendMsgHeader.extendedMsgHeaderVal = USB_SHORT_FROM_LITTLE_ENDIAN_ADDRESS(((uint8_t *)dest + 4));
-        if (extendMsgHeader.bitFields.chunked == 0U)
-        {
-            PDPTN5110_MsgHalRcvdExtMsgUnChunked(pdInstance, dest, rxResult);
-        }
-    }
-#endif
+    rxResult->rxLength = length;
+    rxResult->rxResultStatus = kStatus_PD_Success;
+    rxResult->rxSop = (start_of_packet_t)dest[1];
 }
 
 /*!
@@ -633,7 +611,9 @@ void PDPTN5110_MsgHalReceiveCompleteCallback(pd_instance_t *pdInstance, pd_statu
 
         if (rxState == kStatus_PD_Success)
         {
-            PDPTN5110_MsgHalRxReceiveBuffer(pdInstance, (uint8_t *)pdInstance->receivingDataBuffer, &rxResult);
+            uint8_t *buffer = (uint8_t *)pdInstance->receivingDataBuffer;
+            PDPTN5110_MsgHalRxReceiveBuffer(pdInstance, buffer, PDPTN5110_ReceiveCapacity(pdInstance, buffer),
+                                            &rxResult);
             if (rxResult.rxResultStatus != kStatus_PD_Success)
             {
                 return;
@@ -653,9 +633,9 @@ void PDPTN5110_MsgHalReceiveCompleteCallback(pd_instance_t *pdInstance, pd_statu
             /* execute here indicating that the data in the local buffer hasn't been proccessed yet.
                There is a possible senario that if partner contiguously sends message, PHY will save two messages to
                the RX buffer and assert #Alert pin twice, so pend a message here. */
-            pdInstance->pendingMsg = 1;
-            PDPTN5110_MsgHalRxReceiveBuffer(pdInstance, (uint8_t *)&(pdInstance->receivingDataCache[0]),
-                                            (pd_phy_rx_result_t *)&(pdInstance->cacheRxResult));
+            PDPTN5110_MsgHalRxReceiveBuffer(pdInstance, (uint8_t *)pdInstance->receivingDataCache,
+                                            sizeof(pdInstance->receivingDataCache), &pdInstance->cacheRxResult);
+            pdInstance->pendingMsg = pdInstance->cacheRxResult.rxResultStatus == kStatus_PD_Success;
         }
     }
 }
