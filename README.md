@@ -40,26 +40,35 @@ occupied route receives `Conflict` locally or NAK on USB PD.
 
 | Controller | Source delivery |
 | --- | --- |
-| PTN5110 | The NXP MCUXpresso core and PTN5110 driver are included. |
-| FUSB302B | The onsemi v4.1.2 core, C++ binding, HAL and Alt Mode adapter are included. |
+| PTN5110 | [NXP MCUXpresso core and PTN5110 driver](third_party/nxp_pd/) |
+| FUSB302B | [onsemi v4.1.2 core and board defaults](third_party/fusb302/) |
 
 The NXP baseline is 25.06.00 with targeted PTN5110 fixes from 26.09.00.
 [NXP middleware](https://github.com/nxp-mcuxpresso/mcuxsdk-middleware-usb/tree/release/26.09.00/pd) · [PTN5110 data sheet](https://www.nxp.com/docs/en/data-sheet/PTN5110.pdf) · [PTN5110NTHQ errata](https://www.nxp.com/docs/en/errata/ES_PTN5110NTHQ.pdf)
 
 ## Examples
 
-| Platform | Entry point | Build |
-| --- | --- | --- |
-| Arduino on ESP32-S3 | [setup and loop](examples/arduino/main.cpp) | `pio run -e usbpd_example_arduino` |
-| Native ESP32-S3 | [ESP-IDF project](examples/esp32s3/) | From the example folder, `idf.py set-target esp32s3` and `idf.py build` |
-| STM32 F3/F4/H7 | [Cube HAL and FreeRTOS task](examples/stm32/) | Attach the stack and example task to the Cube project with CMake |
+Run the PlatformIO commands from the repository root. Every firmware example
+builds both controller backends and probes the installed chip at startup.
 
-`sh tests/host/run.sh` exercises both chip identities, ambiguous detection,
-dispatch and the shared DisplayPort sequence through simulated NXP callbacks.
+| Framework | Example board | Build |
+| --- | --- | --- |
+| [Arduino](examples/arduino/main.cpp) | Adafruit QT Py ESP32-S3 N4R2 | `pio run -e usbpd_example_arduino` |
+| [Native ESP-IDF](examples/esp32s3/) | ESP32-S3-DevKitC-1 (8 MB flash) | `pio run -d examples/esp32s3` |
+| [STM32Cube + FreeRTOS](examples/stm32/) | Nucleo F303RE | `pio run -e nucleo_f303re` |
+| [STM32Cube + FreeRTOS](examples/stm32/) | Nucleo F446RE | `pio run -e nucleo_f446re` |
+| [STM32Cube + FreeRTOS](examples/stm32/) | Nucleo H743ZI | `pio run -e nucleo_h743zi` |
+
+With an ESP-IDF 5.x shell, the native example also supports
+`idf.py -C examples/esp32s3 set-target esp32s3` followed by
+`idf.py -C examples/esp32s3 build`.
+
+On Linux, `sh tests/host/run.sh` exercises both chip identities, ambiguous
+detection, dispatch and shared DisplayPort policy through simulated NXP callbacks.
 
 ## Documentation
 
-- [Board setup, local FUSB302B core and MCU ports](docs/library_usage.md)
+- [Board setup, bundled FUSB302B core and MCU ports](docs/library_usage.md)
 - [Open tasks and hardware verification](TODO.md)
 - [Historical Ellisys reports](docs/compliance_test_report/)
 - [Release notes](CHANGELOG.md)
@@ -85,7 +94,7 @@ The components retain their respective licenses.
 
 - **onsemi software terms** for the FUSB302B reference code and its vendor configuration.
 
-See [LICENSE](LICENSE) and the notices in [vendor/onsemi](vendor/onsemi).
+See [LICENSE](LICENSE) and the notices in [third_party/fusb302](third_party/fusb302).
 
 ## Acknowledgements
 

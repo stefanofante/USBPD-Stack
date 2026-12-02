@@ -53,3 +53,9 @@ dkms.conf
 
 # Local PlatformIO builds
 .pio/
+
+# Generated native ESP-IDF project configuration
+/examples/esp32s3/sdkconfig
+/examples/esp32s3/sdkconfig.*
+!/examples/esp32s3/sdkconfig.defaults
+/examples/esp32s3/build/

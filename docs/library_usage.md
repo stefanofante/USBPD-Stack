@@ -19,6 +19,17 @@ exclude a candidate. The valid seven-bit ranges are 0x22–0x25 for FUSB302B and
 The examples run as 5 V Sink/UFP. Set actual I²C wiring and interrupt pins
 before flashing.
 
+## STM32 Nucleo examples
+
+Use the `nucleo_f303re`, `nucleo_f446re` or `nucleo_h743zi` PlatformIO
+environment from the repository root. Each firmware uses STM32Cube HAL
+and the FreeRTOS kernel supplied by the selected Cube package.
+
+Connect PB8 to SCL, PB9 to SDA and PB5 to the controller's active-low
+ALERT or INT_N. Use external I²C pull-ups to the board I/O voltage, share
+ground with the controller and check the board's connector routing.
+The green user LED lights while an explicit USB PD contract is active.
+
 ## CMake and MCU ports
 
 `usbpd_attach(firmware stm32)` or `usbpd_attach(firmware esp32s3)` attaches
@@ -36,11 +47,11 @@ ESP32-S3 via PlatformIO. The raw C SDK entry points remain available.
 
 ## FUSB302B core
 
-The core is under `vendor/onsemi/core` and the example configuration is under
-`vendor/onsemi/config`. The bundled v4.1.2 core includes the VDM extensions
+The core is under `third_party/fusb302/core` and the example configuration is under
+`third_party/fusb302/config`. The bundled v4.1.2 core includes the VDM extensions
 used by the C++ adapter. The Arduino example and `usbpd_attach()` build it by
 default. Board firmware using PlatformIO can add
-`pre:vendor/onsemi/platformio.py` to `extra_scripts`. Set
+`pre:third_party/fusb302/platformio.py` to `extra_scripts`. Set
 `custom_usbpd_root` to the library checkout path when the library is a
 submodule, and `custom_usbpd_fusb302_config` to the board configuration path.
 Select the board's FUSB302 power role with `FSC_HAVE_SNK` or `FSC_HAVE_SRC`.

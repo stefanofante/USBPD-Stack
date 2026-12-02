@@ -53,7 +53,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## onsemi FUSB302B reference code (vendor/onsemi)
+## onsemi FUSB302B reference code (third_party/fusb302)
 
 The FUSB302B reference code and vendor configuration retain their onsemi
 copyright and license notices. The NXP and STLINE licenses above apply to

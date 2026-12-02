@@ -15,10 +15,10 @@ function(usbpd_attach target platform)
     target_sources(${target} PRIVATE
         "${root}/src/alternate_mode.cpp" "${root}/src/displayport.cpp" "${root}/src/port.cpp"
         "${root}/src/fusb302.cpp" "${root}/src/fusb302_hal.cpp" "${root}/src/fusb302_modes.cpp"
-        "${root}/src/ptn5110.cpp" "${root}/src/usb_pd_connect.c"
-        "${root}/src/usb_pd_interface.c" "${root}/src/usb_pd_msg.c"
-        "${root}/src/usb_pd_policy.c" "${root}/src/usb_pd_timer.c"
-        "${root}/src/phy_interface/usb_pd_i2c.c"
+        "${root}/src/ptn5110.cpp" "${root}/third_party/nxp_pd/src/usb_pd_connect.c"
+        "${root}/third_party/nxp_pd/src/usb_pd_interface.c" "${root}/third_party/nxp_pd/src/usb_pd_msg.c"
+        "${root}/third_party/nxp_pd/src/usb_pd_policy.c" "${root}/third_party/nxp_pd/src/usb_pd_timer.c"
+        "${root}/third_party/nxp_pd/src/phy_interface/usb_pd_i2c.c"
         "${root}/port/src/${platform}/usb_pd_port_${platform}.c"
         ${sdk_hal} ${nxp_phy})
     target_include_directories(${target} PUBLIC
@@ -30,10 +30,10 @@ function(usbpd_attach target platform)
 
     if(USBPD_ENABLE_FUSB302B)
         if(NOT USBPD_FUSB302_CORE_DIR)
-            set(USBPD_FUSB302_CORE_DIR "${root}/vendor/onsemi/core")
+            set(USBPD_FUSB302_CORE_DIR "${root}/third_party/fusb302/core")
         endif()
         if(NOT USBPD_FUSB302_CONFIG_DIR)
-            set(USBPD_FUSB302_CONFIG_DIR "${root}/vendor/onsemi/config")
+            set(USBPD_FUSB302_CONFIG_DIR "${root}/third_party/fusb302/config")
         endif()
         if(NOT EXISTS "${USBPD_FUSB302_CORE_DIR}/core.h" OR
            NOT EXISTS "${USBPD_FUSB302_CONFIG_DIR}/vendor_info.h" OR

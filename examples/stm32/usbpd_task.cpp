@@ -60,6 +60,10 @@ void runUsbPdTask(pd_phy_stm32_config_t& phy, void (*contractChanged)(bool))
     usbpd::Ptn5110 nxp{phy.base, {[]() -> uint32_t { return HAL_GetTick(); }}};
 #if defined(USBPD_ENABLE_FUSB302B)
     CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+#if defined(STM32H7xx)
+    // Unlock the Cortex-M7 DWT registers so delayUs also works without a debugger.
+    DWT->LAR = 0xC5ACCE55u;
+#endif
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     FusbHal fusbHal{board, phy};
     Fusb302Modes fusbModes{fusb302Transport()};

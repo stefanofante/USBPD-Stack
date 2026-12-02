@@ -24,7 +24,7 @@
             "+<src/>",
             "+<support/src/>",
             "+<port/src/>",
-            "+<third_party/nxp_pd/src/ptn5110/>"
+            "+<third_party/nxp_pd/src/>"
         ],
         "flags": [
             "-Iinclude/phy_interface",

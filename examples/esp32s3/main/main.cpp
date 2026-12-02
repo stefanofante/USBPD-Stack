@@ -1,6 +1,6 @@
 /**
  * @file main.cpp
- * @brief ESP-IDF Sink/UFP example with PTN5110 and read-only controller identification.
+ * @brief ESP-IDF Sink/UFP example with read-only PTN5110 and FUSB302B identification.
  *
  * Build from the esp32s3 example directory with ESP-IDF 5.x. The FreeRTOS timer tick
  * must be 1 kHz because the NXP PD deadlines are expressed in milliseconds.
