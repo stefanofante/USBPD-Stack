@@ -165,7 +165,6 @@ void PD_PortEsp32S3_UnregisterInstance(pd_instance_t *instance)
     }
 }
 
-#endif /* PD_CONFIG_TARGET_ESP32S3 */
 
 /**
  * @brief Microsecond delay function for ESP32-S3 platform
@@ -181,3 +180,5 @@ void PD_WaitUsec(uint32_t us)
 {
     esp_rom_delay_us(us);
 }
+
+#endif /* PD_CONFIG_TARGET_ESP32S3 */

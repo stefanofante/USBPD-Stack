@@ -181,6 +181,15 @@ void PD_PortArduino_TaskTick(void)
     }
 }
 
+/**
+ * @brief Wait for a controller settling interval using the Arduino clock.
+ * @param microseconds Busy-wait duration.
+ */
+void PD_WaitUsec(uint32_t microseconds)
+{
+    delayMicroseconds(microseconds);
+}
+
 }
 
 #endif /* PD_CONFIG_TARGET_ARDUINO */
