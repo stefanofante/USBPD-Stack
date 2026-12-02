@@ -515,6 +515,9 @@ pd_status_t PD_PhyControl(pd_instance_t *pdInstance, pd_phy_control_t control, v
  *
  * @param[in] us Delay duration in microseconds
  */
+#ifdef __cplusplus
+extern "C"
+#endif
 void PD_WaitUsec(uint32_t us);
 
 /* usb_pd_connect */
