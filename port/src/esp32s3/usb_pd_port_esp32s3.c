@@ -10,9 +10,11 @@
  * @date 2025
  */
 
-#include "port/esp32s3/usb_pd_port_esp32s3.h"
+#include "usb_pd_config.h"
 
 #if defined(PD_CONFIG_TARGET_ESP32S3) && (PD_CONFIG_TARGET_ESP32S3)
+
+#include "port/esp32s3/usb_pd_port_esp32s3.h"
 
 #include <string.h>
 

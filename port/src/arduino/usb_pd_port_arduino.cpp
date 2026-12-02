@@ -10,9 +10,11 @@
  * @date 2025
  */
 
-#include "port/arduino/usb_pd_port_arduino.h"
+#include "usb_pd_config.h"
 
 #if defined(PD_CONFIG_TARGET_ARDUINO) && (PD_CONFIG_TARGET_ARDUINO)
+
+#include "port/arduino/usb_pd_port_arduino.h"
 
 #include <Arduino.h>
 #include <stddef.h>

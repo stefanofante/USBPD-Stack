@@ -30,7 +30,8 @@
             "-Iinclude/alt_mode",
             "-Isupport/include",
             "-Iport/include",
-            "-Ithird_party/nxp_pd/include"
+            "-Ithird_party/nxp_pd/include",
+            "-DUSBPD_PORT_POLLING=1"
         ]
     }
 }

@@ -9,9 +9,11 @@
  * @date 2025
  */
 
-#include "port/stm32/usb_pd_port_stm32.h"
+#include "usb_pd_config.h"
 
 #if defined(PD_CONFIG_TARGET_STM32) && (PD_CONFIG_TARGET_STM32)
+
+#include "port/stm32/usb_pd_port_stm32.h"
 
 #include <stddef.h>
 #include <string.h>
