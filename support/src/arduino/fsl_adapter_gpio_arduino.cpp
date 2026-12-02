@@ -1,10 +1,10 @@
 /**
  * @file fsl_adapter_gpio_arduino.cpp
  * @brief GPIO HAL adapter for Arduino platforms
- * 
+ *
  * @details Implements platform-independent GPIO abstraction using Arduino
  *          pinMode/digitalWrite/digitalRead/attachInterrupt APIs.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -83,7 +83,7 @@ static void (*const s_dispatchers[kMaxInterruptSlots])(void) = {
 
 /**
  * @brief Map HAL trigger mode to Arduino interrupt mode
- * 
+ *
  * @param[in] trigger HAL interrupt trigger enumeration
  * @param[out] mode Arduino interrupt mode (RISING, FALLING, CHANGE, etc.)
  * @return kStatus_HAL_GpioSuccess on success
@@ -117,7 +117,7 @@ hal_gpio_status_t MapTriggerToArduino(hal_gpio_interrupt_trigger_t trigger, int 
 
 /**
  * @brief Allocate a free interrupt slot
- * 
+ *
  * @param[in] handle GPIO handle to bind
  * @return Slot index (0-7) or -1 if no slots available
  */
@@ -136,7 +136,7 @@ int8_t AllocateInterruptSlot(_hal_gpio_handle *handle)
 
 /**
  * @brief Free an interrupt slot
- * 
+ *
  * @param[in] slotIndex Slot index to free
  */
 void FreeInterruptSlot(int8_t slotIndex)
@@ -153,11 +153,11 @@ extern "C" {
 
 /**
  * @brief Initialize a GPIO pin
- * 
+ *
  * @param[in,out] handle Pointer to GPIO handle (will be allocated)
  * @param[in] config Pin configuration
  * @return kStatus_HAL_GpioSuccess on success
- * 
+ *
  * @details Calls pinMode() and digitalWrite() for output pins.
  */
 hal_gpio_status_t HAL_GpioInit(hal_gpio_handle_t *handle, const hal_gpio_pin_config_t *config)
@@ -223,10 +223,10 @@ hal_gpio_status_t HAL_GpioInit(hal_gpio_handle_t *handle, const hal_gpio_pin_con
 
 /**
  * @brief Deinitialize a GPIO pin
- * 
+ *
  * @param[in,out] handle Pointer to GPIO handle (will be freed)
  * @return kStatus_HAL_GpioSuccess on success
- * 
+ *
  * @details Calls detachInterrupt() and frees memory.
  */
 hal_gpio_status_t HAL_GpioDeinit(hal_gpio_handle_t *handle)
@@ -251,12 +251,12 @@ hal_gpio_status_t HAL_GpioDeinit(hal_gpio_handle_t *handle)
 
 /**
  * @brief Install an interrupt callback
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[in] callback Callback function
  * @param[in] param User parameter
  * @return kStatus_HAL_GpioSuccess on success
- * 
+ *
  * @details Allocates an interrupt slot and prepares for attachInterrupt().
  */
 hal_gpio_status_t HAL_GpioInstallCallback(hal_gpio_handle_t *handle, hal_gpio_callback_t callback, void *param)
@@ -304,11 +304,11 @@ hal_gpio_status_t HAL_GpioInstallCallback(hal_gpio_handle_t *handle, hal_gpio_ca
 
 /**
  * @brief Set GPIO interrupt trigger mode
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[in] triggerMode Trigger mode (rising, falling, change, etc.)
  * @return kStatus_HAL_GpioSuccess on success
- * 
+ *
  * @details Calls attachInterrupt() or detachInterrupt() based on trigger mode.
  */
 hal_gpio_status_t HAL_GpioSetTriggerMode(hal_gpio_handle_t *handle, hal_gpio_interrupt_trigger_t triggerMode)
@@ -348,7 +348,7 @@ hal_gpio_status_t HAL_GpioSetTriggerMode(hal_gpio_handle_t *handle, hal_gpio_int
 
 /**
  * @brief Configure wake-up functionality (stub for Arduino)
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[in] enable Enable (1) or disable (0) wake-up
  * @return kStatus_HAL_GpioSuccess (no-op on Arduino)
@@ -362,11 +362,11 @@ hal_gpio_status_t HAL_GpioWakeUpSetting(hal_gpio_handle_t *handle, uint8_t enabl
 
 /**
  * @brief Read the current logic level of a GPIO input
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[out] value Pointer to receive the value (0 or 1)
  * @return kStatus_HAL_GpioSuccess on success
- * 
+ *
  * @details Calls Arduino digitalRead().
  */
 hal_gpio_status_t HAL_GpioGetInput(hal_gpio_handle_t *handle, uint8_t *value)

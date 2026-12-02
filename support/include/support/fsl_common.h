@@ -1,10 +1,10 @@
 /**
  * @file fsl_common.h
  * @brief Common macros and type definitions for HAL adapters
- * 
+ *
  * @details Provides platform-independent macros, weak function attributes,
  *          and common utility macros (ARRAY_SIZE, MIN, MAX, alignment).
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -33,7 +33,7 @@ extern "C" {
 
 /**
  * @brief Calculate number of elements in an array
- * 
+ *
  * @param x Array variable
  * @return Number of elements
  */
@@ -43,7 +43,7 @@ extern "C" {
 
 /**
  * @brief Return minimum of two values
- * 
+ *
  * @param a First value
  * @param b Second value
  * @return Minimum value
@@ -54,7 +54,7 @@ extern "C" {
 
 /**
  * @brief Return maximum of two values
- * 
+ *
  * @param a First value
  * @param b Second value
  * @return Maximum value
@@ -65,7 +65,7 @@ extern "C" {
 
 /**
  * @brief Align variable to x-byte boundary
- * 
+ *
  * @param x Alignment boundary (must be power of 2)
  */
 #define SDK_ALIGN(x) __attribute__((aligned(x)))

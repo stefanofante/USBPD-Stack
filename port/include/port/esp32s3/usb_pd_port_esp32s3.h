@@ -1,10 +1,10 @@
 /**
  * @file usb_pd_port_esp32s3.h
  * @brief ESP32-S3 port layer public API for USB PD stack
- * 
+ *
  * @details Defines platform-specific configuration structure and registration
  *          functions for ESP32-S3 using ESP-IDF and FreeRTOS.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -17,7 +17,7 @@
 
 #include "driver/gpio.h"
 #include "support/fsl_adapter_gpio.h"
-#include "usb_pd.h"
+#include "usb_pd_interface.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,7 +25,7 @@ extern "C" {
 
 /**
  * @brief ESP32-S3-specific PHY configuration structure
- * 
+ *
  * @details Extends the base pd_phy_config_t with ESP32-S3 GPIO pin numbers,
  *          I2C bus settings, and interrupt configuration.
  */
@@ -43,18 +43,18 @@ typedef struct _pd_phy_esp32s3_config
 
 /**
  * @brief Register a PD instance with the ESP32-S3 port layer
- * 
+ *
  * @param[in] instance Pointer to the PD instance to register
- * 
+ *
  * @note Starts the 1ms FreeRTOS timer if this is the first active instance
  */
 void PD_PortEsp32S3_RegisterInstance(pd_instance_t *instance);
 
 /**
  * @brief Unregister a PD instance from the ESP32-S3 port layer
- * 
+ *
  * @param[in] instance Pointer to the PD instance to unregister
- * 
+ *
  * @note Stops the FreeRTOS timer when the last instance is unregistered
  */
 void PD_PortEsp32S3_UnregisterInstance(pd_instance_t *instance);

@@ -1,7 +1,7 @@
 {
     "name": "usbpd-stack",
     "version": "0.1.0",
-    "description": "USB Power Delivery stack with PTN5110 driver and ports for ESP32-S3, Arduino and STM32.",
+    "description": "C++ USB Power Delivery port, shared Alternate Modes and NXP PTN5110 backend.",
     "keywords": [
         "usb",
         "usb-c",
@@ -11,19 +11,23 @@
     "license": "BSD-3-Clause AND MIT",
     "frameworks": [
         "arduino",
-        "espidf"
+        "espidf",
+        "stm32cube"
     ],
     "platforms": "*",
     "build": {
-        "srcDir": "src",
+        "srcDir": ".",
         "includeDir": "include",
         "srcFilter": [
-            "+<*>",
-            "+<../support/src>",
-            "+<../port/src>",
-            "+<../third_party/nxp_pd/src>"
+            "-<*>",
+            "+<src/>",
+            "+<support/src/>",
+            "+<port/src/>",
+            "+<third_party/nxp_pd/src/ptn5110/>"
         ],
         "flags": [
+            "-Iinclude/phy_interface",
+            "-Iinclude/alt_mode",
             "-Isupport/include",
             "-Iport/include",
             "-Ithird_party/nxp_pd/include"

@@ -1,10 +1,10 @@
 /**
  * @file fsl_adapter_i2c_arduino.cpp
  * @brief I2C master HAL adapter for Arduino using TwoWire
- * 
+ *
  * @details Implements platform-independent I2C abstraction using Arduino Wire
  *          library. Includes I2C bus release logic.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -19,6 +19,15 @@
 #include <string.h>
 
 #include "usb_pd.h"
+#include "usb_pd_i2c.h"
+
+/**
+ * @brief Internal I2C master handle
+ */
+struct _hal_i2c_master_handle
+{
+    uint8_t instance;  /**< I2C instance number */
+};
 
 namespace
 {
@@ -35,20 +44,12 @@ struct I2cInstanceConfig
     bool internalPullup;   /**< Enable internal pull-up resistors */
 };
 
-/**
- * @brief Internal I2C master handle
- */
-struct _hal_i2c_master_handle
-{
-    uint8_t instance;  /**< I2C instance number */
-};
-
 /** @brief Global I2C configuration storage */
 I2cInstanceConfig s_i2cConfig[USB_PD_I2C_INSTANCE_COUNT];
 
 /**
  * @brief Release a stuck I2C bus by toggling SCL
- * 
+ *
  * @param[in] instance I2C instance number
  */
 void ReleaseBusOnInstance(uint8_t instance)
@@ -109,7 +110,7 @@ const PD_I2cReleaseBus s_releaseHandlers[USB_PD_I2C_INSTANCE_COUNT] = {
 
 /**
  * @brief Get TwoWire pointer for a given instance
- * 
+ *
  * @param[in] instance I2C instance number
  * @return Pointer to TwoWire or nullptr if not configured
  */
@@ -132,7 +133,7 @@ extern "C" {
 
 /**
  * @brief Configure I2C hardware for Arduino
- * 
+ *
  * @param[in] instance I2C instance number
  * @param[in] config Hardware configuration (TwoWire pointer, pins, speed)
  * @param[out] releaseBusOut Pointer to receive bus release function
@@ -164,11 +165,11 @@ pd_status_t PD_I2cConfigureArduino(uint8_t instance,
 
 /**
  * @brief Initialize an I2C master handle
- * 
+ *
  * @param[out] handle Pointer to handle (will be allocated)
  * @param[in] config Configuration (instance number)
  * @return kStatus_HAL_I2cSuccess on success
- * 
+ *
  * @details Calls TwoWire::begin() and setClock().
  */
 hal_i2c_status_t HAL_I2cMasterInit(hal_i2c_master_handle_t *handle, const hal_i2c_master_config_t *config)
@@ -205,7 +206,7 @@ hal_i2c_status_t HAL_I2cMasterInit(hal_i2c_master_handle_t *handle, const hal_i2
 
 /**
  * @brief Deinitialize an I2C master handle
- * 
+ *
  * @param[in,out] handle Pointer to handle (will be freed)
  * @return kStatus_HAL_I2cSuccess on success
  */
@@ -223,7 +224,7 @@ hal_i2c_status_t HAL_I2cMasterDeinit(hal_i2c_master_handle_t *handle)
 
 /**
  * @brief Perform an I2C write with optional sub-address
- * 
+ *
  * @param[in] wire TwoWire reference
  * @param[in] slaveAddress 7-bit slave address
  * @param[in] subaddress Register address (big-endian)
@@ -231,7 +232,7 @@ hal_i2c_status_t HAL_I2cMasterDeinit(hal_i2c_master_handle_t *handle)
  * @param[in] data Data to write
  * @param[in] length Number of bytes to write
  * @return kStatus_HAL_I2cSuccess on success
- * 
+ *
  * @details Calls TwoWire::beginTransmission(), write(), and endTransmission().
  */
 static hal_i2c_status_t I2cWrite(TwoWire &wire,
@@ -257,7 +258,7 @@ static hal_i2c_status_t I2cWrite(TwoWire &wire,
 
 /**
  * @brief Perform an I2C read with optional sub-address
- * 
+ *
  * @param[in] wire TwoWire reference
  * @param[in] slaveAddress 7-bit slave address
  * @param[in] subaddress Register address (big-endian)
@@ -265,7 +266,7 @@ static hal_i2c_status_t I2cWrite(TwoWire &wire,
  * @param[out] data Buffer to receive data
  * @param[in] length Number of bytes to read
  * @return kStatus_HAL_I2cSuccess on success
- * 
+ *
  * @details Writes sub-address with repeated start, then calls requestFrom().
  */
 static hal_i2c_status_t I2cRead(TwoWire &wire,
@@ -312,11 +313,11 @@ static hal_i2c_status_t I2cRead(TwoWire &wire,
 
 /**
  * @brief Perform a blocking I2C transfer
- * 
+ *
  * @param[in] handle I2C master handle
  * @param[in,out] xfer Transfer descriptor
  * @return kStatus_HAL_I2cSuccess on success
- * 
+ *
  * @details Calls I2cRead() or I2cWrite() based on xfer->direction.
  */
 hal_i2c_status_t HAL_I2cMasterTransferBlocking(hal_i2c_master_handle_t *handle, hal_i2c_master_transfer_t *xfer)

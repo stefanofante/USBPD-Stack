@@ -5,6 +5,8 @@
 #include <Arduino.h>
 #include <stdlib.h>
 
+#include "port/arduino/usb_pd_port_arduino.h"
+
 struct _osa_event
 {
     volatile uint32_t flags;
@@ -18,7 +20,7 @@ struct _osa_mutex
 
 extern "C" {
 
-ota_status_t OSA_EventCreate(osa_event_handle_t *event, uint8_t autoClear)
+osa_status_t OSA_EventCreate(osa_event_handle_t *event, uint8_t autoClear)
 {
     if ((event == NULL) || (*event != NULL))
     {
@@ -37,7 +39,7 @@ ota_status_t OSA_EventCreate(osa_event_handle_t *event, uint8_t autoClear)
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_EventDestroy(osa_event_handle_t *event)
+osa_status_t OSA_EventDestroy(osa_event_handle_t *event)
 {
     if ((event == NULL) || (*event == NULL))
     {
@@ -49,7 +51,7 @@ ota_status_t OSA_EventDestroy(osa_event_handle_t *event)
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags)
+osa_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags)
 {
     if ((event == NULL) || (*event == NULL))
     {
@@ -62,7 +64,7 @@ ota_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags)
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
+osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
 {
     if ((event == NULL) || (*event == NULL))
     {
@@ -75,7 +77,7 @@ ota_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *flags)
+osa_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *flags)
 {
     if ((event == NULL) || (*event == NULL) || (flags == NULL))
     {
@@ -86,7 +88,7 @@ ota_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *fl
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_EventWait(osa_event_handle_t *event,
+osa_status_t OSA_EventWait(osa_event_handle_t *event,
                            uint32_t flagsToWait,
                            uint8_t clearOnExit,
                            uint32_t timeout,
@@ -97,17 +99,21 @@ ota_status_t OSA_EventWait(osa_event_handle_t *event,
         return KOSA_StatusError;
     }
 
-    uint32_t startTick = millis();
+    if (setFlags)
+        *setFlags = 0;
+    const uint32_t startTick = millis();
 
     for (;;)
     {
+        // The Arduino loop is inside a protocol wait. Keep PD deadlines advancing.
+        PD_PortArduino_TaskTick();
         uint32_t currentFlags = (*event)->flags & flagsToWait;
         if (currentFlags != 0U)
         {
             if ((clearOnExit != 0U) || ((*event)->autoClear != 0U))
             {
                 noInterrupts();
-                (*event)->flags &= ~flagsToWait;
+                (*event)->flags &= ~currentFlags;
                 interrupts();
             }
             if (setFlags != NULL)
@@ -117,20 +123,14 @@ ota_status_t OSA_EventWait(osa_event_handle_t *event,
             return KOSA_StatusSuccess;
         }
 
-        if (timeout != osaWaitForever_c)
-        {
-            uint32_t elapsed = millis() - startTick;
-            if (elapsed >= timeout)
-            {
-                return KOSA_StatusTimeout;
-            }
-        }
+        if (timeout == osaWaitForever_c || millis() - startTick >= timeout)
+            return KOSA_StatusTimeout;
 
         yield();
     }
 }
 
-ota_status_t OSA_MutexCreate(osa_mutex_handle_t *mutex)
+osa_status_t OSA_MutexCreate(osa_mutex_handle_t *mutex)
 {
     if ((mutex == NULL) || (*mutex != NULL))
     {
@@ -148,7 +148,7 @@ ota_status_t OSA_MutexCreate(osa_mutex_handle_t *mutex)
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_MutexDestroy(osa_mutex_handle_t *mutex)
+osa_status_t OSA_MutexDestroy(osa_mutex_handle_t *mutex)
 {
     if ((mutex == NULL) || (*mutex == NULL))
     {
@@ -160,7 +160,7 @@ ota_status_t OSA_MutexDestroy(osa_mutex_handle_t *mutex)
     return KOSA_StatusSuccess;
 }
 
-ota_status_t OSA_MutexLock(osa_mutex_handle_t *mutex, uint32_t timeout)
+osa_status_t OSA_MutexLock(osa_mutex_handle_t *mutex, uint32_t timeout)
 {
     if ((mutex == NULL) || (*mutex == NULL))
     {
@@ -194,7 +194,7 @@ ota_status_t OSA_MutexLock(osa_mutex_handle_t *mutex, uint32_t timeout)
     }
 }
 
-ota_status_t OSA_MutexUnlock(osa_mutex_handle_t *mutex)
+osa_status_t OSA_MutexUnlock(osa_mutex_handle_t *mutex)
 {
     if ((mutex == NULL) || (*mutex == NULL))
     {

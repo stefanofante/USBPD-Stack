@@ -7,6 +7,7 @@
 
 #ifndef __PD_H__
 #define __PD_H__
+#include "usb_pd_config.h"
 #include "support/fsl_common.h"
 #include "support/fsl_os_abstraction.h"
 #include "usb_misc.h"
@@ -589,6 +590,8 @@ typedef enum _pd_dpm_callback
     /*! vbus voltage alarm high or low asserted, needs to take care of this.
         parameter 0 represents low voltage alarm, parameter 1 represents high voltage alarm. */
     PD_DPM_VBUS_ALARM,
+    /*! Local Structured VDM ACK completed. Parameter is pd_svdm_sent_t. */
+    PD_DPM_STRUCTURED_VDM_ACK_SENT,
 } pd_dpm_callback_event_t;
 
 /**
@@ -1160,6 +1163,13 @@ typedef struct _pd_svdm_request
     /*! application need return the negotiation result to PD stack, the value is #pd_command_result_t */
     uint8_t requestResultStatus;
 } pd_svdm_command_request_t;
+
+/** @brief Result of transmitting an ACK to a responder-side mode request. */
+typedef struct _pd_svdm_sent
+{
+    uint32_t header; /*!< Original request header with command type changed to ACK. */
+    bool success; /*!< True after the PHY reports successful transmission. */
+} pd_svdm_sent_t;
 
 /**
  * @brief PD structured vdm command result

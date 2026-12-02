@@ -1,16 +1,18 @@
 /**
  * @file fsl_adapter_i2c.h
  * @brief Platform-independent I2C master HAL abstraction layer
- * 
+ *
  * @details Provides a unified I2C master interface across STM32, ESP32-S3, and
  *          Arduino platforms. Supports blocking transfers with sub-addressing.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
 
 #ifndef FSL_ADAPTER_I2C_H
 #define FSL_ADAPTER_I2C_H
+
+#include "usb_pd.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,11 +27,10 @@ typedef enum _hal_i2c_status
     kStatus_HAL_I2cError,        /**< Operation failed */
 } hal_i2c_status_t;
 
-typedef enum _pd_status pd_status_t;
 
 /**
  * @brief I2C bus release callback function type
- * 
+ *
  * @details Used to recover from stuck I2C bus conditions by toggling SCL/SDA
  */
 typedef void (*PD_I2cReleaseBus)(void);
@@ -80,18 +81,18 @@ typedef hal_i2c_master_handle_t hal_i2c_master_handle_storage_t[1];
 
 /**
  * @brief Macro to define an I2C master handle storage variable
- * 
+ *
  * @param name Variable name for the handle storage
  */
 #define HAL_I2C_MASTER_HANDLE_DEFINE(name) hal_i2c_master_handle_storage_t name
 
 /**
  * @brief Initialize an I2C master handle
- * 
+ *
  * @param[in,out] handle Pointer to I2C master handle (will be allocated)
  * @param[in] config I2C master configuration
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
- * 
+ *
  * @note Platform-specific configuration must be done first via
  *       PD_I2cConfigure{Stm32|Esp32|Arduino}()
  */
@@ -99,7 +100,7 @@ hal_i2c_status_t HAL_I2cMasterInit(hal_i2c_master_handle_t *handle, const hal_i2
 
 /**
  * @brief Deinitialize an I2C master handle
- * 
+ *
  * @param[in,out] handle Pointer to I2C master handle (will be freed and set to NULL)
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
  */
@@ -107,11 +108,11 @@ hal_i2c_status_t HAL_I2cMasterDeinit(hal_i2c_master_handle_t *handle);
 
 /**
  * @brief Perform a blocking I2C master transfer
- * 
+ *
  * @param[in] handle I2C master handle
  * @param[in,out] xfer Transfer descriptor (read or write)
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
- * 
+ *
  * @details Supports register read/write with optional sub-address bytes
  */
 hal_i2c_status_t HAL_I2cMasterTransferBlocking(hal_i2c_master_handle_t *handle,
@@ -131,7 +132,7 @@ typedef struct _pd_i2c_esp32_config
 
 /**
  * @brief Configure I2C hardware for ESP32-S3
- * 
+ *
  * @param[in] instance I2C instance number
  * @param[in] config ESP32-S3 hardware configuration
  * @param[out] releaseBusOut Pointer to receive bus release function
@@ -159,7 +160,7 @@ typedef struct _pd_i2c_arduino_config
 
 /**
  * @brief Configure I2C hardware for Arduino
- * 
+ *
  * @param[in] instance I2C instance number
  * @param[in] config Arduino hardware configuration
  * @param[out] releaseBusOut Pointer to receive bus release function
@@ -186,7 +187,7 @@ typedef struct _pd_i2c_stm32_config
 
 /**
  * @brief Configure I2C hardware for STM32
- * 
+ *
  * @param[in] instance I2C instance number
  * @param[in] config STM32 hardware configuration
  * @param[out] releaseBusOut Pointer to receive bus release function

@@ -6,6 +6,8 @@
 #include "freertos/event_groups.h"
 #include "freertos/semphr.h"
 
+portMUX_TYPE gUsbPdCriticalMux = portMUX_INITIALIZER_UNLOCKED;
+
 osa_status_t OSA_EventCreate(osa_event_handle_t *event, uint8_t autoClear)
 {
     (void)autoClear;
@@ -43,7 +45,15 @@ osa_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags)
         return KOSA_StatusError;
     }
 
-    return (xEventGroupSetBits(*event, flags) != 0) ? KOSA_StatusSuccess : KOSA_StatusError;
+    if (xPortInIsrContext())
+    {
+        BaseType_t woken = pdFALSE;
+        const BaseType_t status = xEventGroupSetBitsFromISR(*event, flags, &woken);
+        if (woken) portYIELD_FROM_ISR();
+        return status == pdPASS ? KOSA_StatusSuccess : KOSA_StatusError;
+    }
+    (void)xEventGroupSetBits(*event, flags);
+    return KOSA_StatusSuccess;
 }
 
 osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
@@ -53,7 +63,8 @@ osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
         return KOSA_StatusError;
     }
 
-    return (xEventGroupClearBits(*event, flags) == pdPASS) ? KOSA_StatusSuccess : KOSA_StatusError;
+    (void)xEventGroupClearBits(*event, flags);
+    return KOSA_StatusSuccess;
 }
 
 osa_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *flags)

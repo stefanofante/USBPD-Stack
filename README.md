@@ -1,4 +1,4 @@
-# USB Power Delivery Stack for PTN5110
+# USBPD-Stack
 
 <!-- markdownlint-disable MD033 -->
 <table>
@@ -14,7 +14,7 @@
       </p>
       <p>
         Originally derived from MCUXpresso middleware 25.06.00, this repository keeps the
-        proven PTN5110 Type-C Port Controller (TCPC) driver while providing a streamlined
+        PTN5110 Type-C Port Controller (TCPC) driver while providing a streamlined
         structure for contemporary embedded toolchains.
       </p>
     </td>
@@ -22,114 +22,49 @@
 </table>
 <!-- markdownlint-enable MD033 -->
 
-## Highlights
+![USB PD with one C++ API and two controller paths](images/USBPD-stack.svg)
 
-- PD 2.0 / 3.0 policy engine with PTN5110 TCPC support
-- Drop-in FreeRTOS adapters for ESP32-S3 and STM32 (Cube HAL)
-- Cooperative Arduino port based on `TwoWire` and lightweight critical sections
-- Header-only HAL abstraction layer (`support/include`) for GPIO, I²C, and OS primitives
-- PlatformIO-ready layout with configurable target selection via `usb_pd_config.h`
-- Dual licensing: original NXP sources under BSD-3-Clause, STLINE additions under MIT
+## Firmware API
 
-## Supported Targets
+`usbpd::Port` verifies the installed chip with read-only I²C transactions
+before starting a controller. PTN5110 identification uses VID, PID and
+revision. FUSB302B identification uses DEVICE_ID and the configured address
+strap. If both candidates respond with valid identities, start returns
+`Ambiguous` before either controller is configured.
 
-| Target                 | Transport           | Status | Notes                                                                  |
-|------------------------|---------------------|--------|------------------------------------------------------------------------|
-| ESP32-S3 (ESP-IDF)     | FreeRTOS + HAL      | Stable | 1 kHz timer driven by shared FreeRTOS software timer                   |
-| STM32 F3/F4/H7         | FreeRTOS + Cube HAL | Stable | EXTI-based ALERT handling, configurable I²C timeout                    |
-| Arduino (AVR/ESP/NXP)  | Cooperative loop    | Beta   | Uses `TwoWire`; call `PD_PortArduino_TaskTick()` from the main loop    |
+The firmware uses the same `start()`, `poll()`, `state()` and `modes()`
+operations on both paths. The shared policy handles DisplayPort, Thunderbolt
+3, VirtualLink and board-supplied HDMI/MHL profiles. Discovery, entry and
+exit reserve a single connector route. A different mode requesting an
+occupied route receives `Conflict` locally or NAK on USB PD.
 
-Select exactly one `PD_CONFIG_TARGET_*` macro before compiling (see
-`include/usb_pd_config.h`). Each platform ships with a `pd_phy_<platform>_config_t`
-that describes the required MCU resources.
+| Controller | Source delivery |
+| --- | --- |
+| PTN5110 | The NXP MCUXpresso core and PTN5110 driver are included. |
+| FUSB302B | The C++ driver binding, HAL and Alt Mode adapter are included. A compatible local onsemi core is required for linking. |
 
-## Repository Layout
+The NXP baseline is 25.06.00 with targeted PTN5110 fixes from 26.09.00.
+[NXP middleware](https://github.com/nxp-mcuxpresso/mcuxsdk-middleware-usb/tree/release/26.09.00/pd) · [PTN5110 data sheet](https://www.nxp.com/docs/en/data-sheet/PTN5110.pdf) · [PTN5110NTHQ errata](https://www.nxp.com/docs/en/errata/ES_PTN5110NTHQ.pdf)
 
-```text
-├── include/        # Core stack public headers (policy engine, configs, types)
-├── port/
-│   ├── include/    # Platform-facing port APIs (tick helpers, init hooks)
-│   └── src/        # Port orchestration (scheduler glue per platform)
-├── support/
-│   ├── include/    # HAL abstraction headers (GPIO, I²C, OS wrappers)
-│   └── src/        # HAL bindings implementing the abstractions
-├── src/            # Core C sources (policy engine, timers, alt modes)
-├── third_party/
-│   └── nxp_pd/
-│       ├── include # Upstream NXP headers (BSD-3-Clause)
-│       └── src     # Upstream PTN5110 driver and shared HAL code
-├── docs/           # Usage guide and Ellisys compliance reports
-├── CHANGELOG.md
-├── TODO.md
-└── LICENSE
-```
+## Examples
 
-![USB PD Stack Architecture](images/USBPD-stack.png)
+| Platform | Entry point | Build |
+| --- | --- | --- |
+| Arduino on ESP32-S3 | [setup and loop](examples/arduino/main.cpp) | `pio run -e usbpd_example_arduino` |
+| Native ESP32-S3 | [ESP-IDF project](examples/esp32s3/) | From the example folder, `idf.py set-target esp32s3` and `idf.py build` |
+| STM32 F3/F4/H7 | [Cube HAL and FreeRTOS task](examples/stm32/) | Attach the stack and example task to the Cube project with CMake |
 
-## Getting Started
-
-### PlatformIO
-
-The repository includes a `library.json`, so PlatformIO can consume it directly.
-Declare the library in `lib_deps` or add it as a git submodule and reference it
-locally. Example configuration:
-
-```ini
-[env:esp32s3]
-platform    = espressif32
-framework   = espidf
-board       = esp32s3dev
-build_flags = -DPD_CONFIG_TARGET_ESP32S3=1
-
-[env:stm32h743]
-platform    = ststm32
-framework   = stm32cube
-board       = disco_h743zi
-build_flags = -DPD_CONFIG_TARGET_STM32=1
-```
-
-### Manual / CMake Integration
-
-1. Add the repository as a submodule or fetch it into your source tree.
-2. Define exactly one target macro (`PD_CONFIG_TARGET_ESP32S3`, `PD_CONFIG_TARGET_STM32`,
-  or `PD_CONFIG_TARGET_ARDUINO`).
-3. Add these include paths: `include/`, `port/include`, `support/include`, and
-  `third_party/nxp_pd/include`.
-4. Compile the source directories: `src/`, `port/src`, `support/src`, and
-  `third_party/nxp_pd/src`.
-5. Fill the `pd_phy_<platform>_config_t` structure with board-specific details and
-  pass it to `PD_InstanceInit`.
-6. Run the matching tick helper (FreeRTOS timers for ESP32/STM32 or
-  `PD_PortArduino_TaskTick()` from the Arduino main loop).
-
-## Configuration
-
-All configuration options live in `include/usb_pd_config.h`. Beyond target selection,
-notable flags include:
-
-- `PD_CONFIG_MAX_PORT` – number of simultaneous PD ports
-- `PD_CONFIG_ALT_MODE_SUPPORT` / `PD_CONFIG_ALT_MODE_DP_SUPPORT` – enable
-  DisplayPort alt mode helpers
-- `PD_CONFIG_PD3_PPS_ENABLE` – toggle Programmable Power Supply support
-- `PD_CONFIG_SOURCE_ROLE_ENABLE` / `PD_CONFIG_SINK_ROLE_ENABLE` – restrict the
-  advertised power/data roles
-- `PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE` – opt-in to Fast Role Swap
+`sh tests/host/run.sh` exercises both chip identities, ambiguous detection,
+dispatch and the shared DisplayPort sequence through simulated NXP callbacks.
 
 ## Documentation
 
-- `docs/library_usage.md` – step-by-step integration guide
-- `docs/compliance_test_report/` – Ellisys captures from the original NXP stack
-- `CHANGELOG.md` – release notes and restructuring history
-- `TODO.md` – upcoming work (FUSB302B port, compliance regression testing)
+- [Board setup, local FUSB302B core and MCU ports](docs/library_usage.md)
+- [Open tasks and hardware verification](TODO.md)
+- [Historical Ellisys reports](docs/compliance_test_report/)
+- [Release notes](CHANGELOG.md)
 
-## Roadmap
-
-- Implement a FUSB302B TCPC port layer with ALERT handling helpers
-- Refresh Ellisys compliance reports for the newly supported platforms
-- Publish ready-to-build example projects showcasing each target
-
-Contributions tackling the items above are very welcome—open an issue to discuss
-your plan before submitting a pull request.
+[ST-LINE](https://www.stline.it/) · [ST-LINE USBPD-Stack wiki](https://www.stline.it/wiki/usbpd-stack/) · [USB PD PDOs](https://www.stline.it/wiki/usb-pd-pdo/) · [GitHub wiki](https://github.com/stefanofante/USBPD-Stack/wiki)
 
 ## Contributing
 

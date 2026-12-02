@@ -2,6 +2,8 @@
 
 #if defined(PD_CONFIG_TARGET_STM32) && (PD_CONFIG_TARGET_STM32)
 
+#include "port/stm32/usb_pd_port_stm32.h"
+
 osa_status_t OSA_EventCreate(osa_event_handle_t *event, uint8_t autoClear)
 {
     (void)autoClear;
@@ -39,7 +41,15 @@ osa_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags)
         return KOSA_StatusError;
     }
 
-    return (xEventGroupSetBits(*event, flags) != 0) ? KOSA_StatusSuccess : KOSA_StatusError;
+    if (__get_IPSR() != 0U)
+    {
+        BaseType_t woken = pdFALSE;
+        const BaseType_t status = xEventGroupSetBitsFromISR(*event, flags, &woken);
+        portYIELD_FROM_ISR(woken);
+        return status == pdPASS ? KOSA_StatusSuccess : KOSA_StatusError;
+    }
+    (void)xEventGroupSetBits(*event, flags);
+    return KOSA_StatusSuccess;
 }
 
 osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
@@ -49,7 +59,8 @@ osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags)
         return KOSA_StatusError;
     }
 
-    return (xEventGroupClearBits(*event, flags) == pdPASS) ? KOSA_StatusSuccess : KOSA_StatusError;
+    (void)xEventGroupClearBits(*event, flags);
+    return KOSA_StatusSuccess;
 }
 
 osa_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *flags)

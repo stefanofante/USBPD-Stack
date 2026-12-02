@@ -1,11 +1,11 @@
 /**
  * @file fsl_os_abstraction.h
  * @brief Operating system abstraction layer for synchronization primitives
- * 
+ *
  * @details Provides platform-independent event groups, mutexes, and critical
  *          sections. Supports FreeRTOS (ESP32-S3, STM32) and cooperative
  *          multitasking (Arduino).
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -61,12 +61,13 @@ typedef osa_mutex_handle_t osa_mutex_handle_storage_t[1];
 /**
  * @brief Enter critical section (disable task switching)
  */
-#define OSA_ENTER_CRITICAL() taskENTER_CRITICAL()
+extern portMUX_TYPE gUsbPdCriticalMux;
+#define OSA_ENTER_CRITICAL() portENTER_CRITICAL(&gUsbPdCriticalMux)
 
 /**
  * @brief Exit critical section (re-enable task switching)
  */
-#define OSA_EXIT_CRITICAL() taskEXIT_CRITICAL()
+#define OSA_EXIT_CRITICAL() portEXIT_CRITICAL(&gUsbPdCriticalMux)
 
 #elif defined(PD_CONFIG_TARGET_ARDUINO) && (PD_CONFIG_TARGET_ARDUINO)
 
@@ -156,7 +157,7 @@ typedef osa_mutex_handle_t osa_mutex_handle_storage_t[1];
 
 /**
  * @brief Create an event group
- * 
+ *
  * @param[out] event Pointer to event handle
  * @param[in] autoClear Auto-clear flags on wait (1=true, 0=false)
  * @return KOSA_StatusSuccess on success
@@ -165,7 +166,7 @@ osa_status_t OSA_EventCreate(osa_event_handle_t *event, uint8_t autoClear);
 
 /**
  * @brief Destroy an event group
- * 
+ *
  * @param[in] event Pointer to event handle
  * @return KOSA_StatusSuccess on success
  */
@@ -173,7 +174,7 @@ osa_status_t OSA_EventDestroy(osa_event_handle_t *event);
 
 /**
  * @brief Set event flags
- * 
+ *
  * @param[in] event Pointer to event handle
  * @param[in] flags Flags to set (bitwise OR)
  * @return KOSA_StatusSuccess on success
@@ -182,7 +183,7 @@ osa_status_t OSA_EventSet(osa_event_handle_t *event, uint32_t flags);
 
 /**
  * @brief Clear event flags
- * 
+ *
  * @param[in] event Pointer to event handle
  * @param[in] flags Flags to clear (bitwise AND NOT)
  * @return KOSA_StatusSuccess on success
@@ -191,7 +192,7 @@ osa_status_t OSA_EventClear(osa_event_handle_t *event, uint32_t flags);
 
 /**
  * @brief Get current event flags (non-blocking)
- * 
+ *
  * @param[in] event Pointer to event handle
  * @param[in] mask Mask to apply to flags
  * @param[out] flags Pointer to receive current flags
@@ -201,7 +202,7 @@ osa_status_t OSA_EventGet(osa_event_handle_t *event, uint32_t mask, uint32_t *fl
 
 /**
  * @brief Wait for event flags with timeout
- * 
+ *
  * @param[in] event Pointer to event handle
  * @param[in] flagsToWait Flags to wait for (bitwise OR)
  * @param[in] clearOnExit Clear flags on exit (1=true, 0=false)
@@ -217,7 +218,7 @@ osa_status_t OSA_EventWait(osa_event_handle_t *event,
 
 /**
  * @brief Create a mutex
- * 
+ *
  * @param[out] mutex Pointer to mutex handle
  * @return KOSA_StatusSuccess on success
  */
@@ -225,7 +226,7 @@ osa_status_t OSA_MutexCreate(osa_mutex_handle_t *mutex);
 
 /**
  * @brief Destroy a mutex
- * 
+ *
  * @param[in] mutex Pointer to mutex handle
  * @return KOSA_StatusSuccess on success
  */
@@ -233,7 +234,7 @@ osa_status_t OSA_MutexDestroy(osa_mutex_handle_t *mutex);
 
 /**
  * @brief Lock a mutex with timeout
- * 
+ *
  * @param[in] mutex Pointer to mutex handle
  * @param[in] timeout Timeout in milliseconds (osaWaitForever_c for infinite)
  * @return KOSA_StatusSuccess on success, KOSA_StatusTimeout on timeout
@@ -242,7 +243,7 @@ osa_status_t OSA_MutexLock(osa_mutex_handle_t *mutex, uint32_t timeout);
 
 /**
  * @brief Unlock a mutex
- * 
+ *
  * @param[in] mutex Pointer to mutex handle
  * @return KOSA_StatusSuccess on success
  */

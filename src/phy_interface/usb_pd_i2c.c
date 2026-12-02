@@ -8,15 +8,17 @@
 /**
  * @file usb_pd_i2c.c
  * @brief USB PD I2C communication implementation
- * 
+ *
  * @details Implements I2C wrapper for PTN5110 TCPC communication.
  *          Provides blocking read/write operations with automatic retry,
  *          bus recovery on error, and multi-instance support with mutex protection.
  *          Wraps HAL_I2cMaster API for platform independence.
- * 
+ *
  * @copyright Copyright 2019 NXP
- * @license BSD-3-Clause
+ * SPDX-License-Identifier: BSD-3-Clause
  */
+
+#include <string.h>
 
 #include "support/fsl_common.h"
 #include "support/fsl_adapter_i2c.h"
@@ -47,9 +49,21 @@ static i2c_driver_adapter_t s_I2CDriverInstance[USB_PD_I2C_INSTANCE_COUNT];
  * Prototypes
  ******************************************************************************/
 
-#if defined(SDK_OS_FREE_RTOS)
-static uint8_t PD_CheckInterruptContext(void);
+#if PD_CONFIG_TARGET_STM32
+#include "port/stm32/usb_pd_port_stm32.h"
 #endif
+
+/** @brief Report whether this call runs in a context that cannot block on I2C. */
+static bool PD_I2cInInterrupt(void)
+{
+#if PD_CONFIG_TARGET_ESP32S3
+    return xPortInIsrContext();
+#elif PD_CONFIG_TARGET_STM32
+    return __get_IPSR() != 0U;
+#else
+    return false;
+#endif
+}
 
 /*******************************************************************************
  * Code
@@ -102,11 +116,14 @@ pd_status_t PD_I2cInit(usb_pd_i2c_handle *i2cHandle,
     if (HAL_I2cMasterInit(&i2cAdapter->i2cMasterHandleBuffer[0], &i2cAdapter->i2cMasterConfig) !=
         kStatus_HAL_I2cSuccess)
     {
+        i2cAdapter->refCount = 0;
         return kStatus_PD_Error;
     }
 
     if (OSA_MutexCreate(&i2cAdapter->i2cMutex[0]) != KOSA_StatusSuccess)
     {
+        (void)HAL_I2cMasterDeinit(&i2cAdapter->i2cMasterHandleBuffer[0]);
+        i2cAdapter->refCount = 0;
         return kStatus_PD_Error;
     }
 
@@ -147,74 +164,60 @@ pd_status_t PD_I2cDeinit(usb_pd_i2c_handle i2cHandle)
     return kStatus_PD_Success;
 }
 
-static pd_status_t PD_I2cTansferBlocking(usb_pd_i2c_handle i2cHandle,
-                                         uint32_t slave,
-                                         uint32_t registerAddr,
-                                         uint8_t registerLen,
-                                         uint8_t *data,
-                                         uint32_t num,
-                                         hal_i2c_direction_t direction)
+/**
+ * @brief Transfer complete register data while holding the bus mutex.
+ * @param i2cHandle Initialized board bus instance.
+ * @param slave Seven-bit I2C address.
+ * @param registerAddr Register pointer with width specified by registerLen.
+ * @param registerLen Register pointer length in bytes.
+ * @param data Destination for reads or source for writes.
+ * @param num Transfer size.
+ * @param direction Read or write operation.
+ * @return kStatus_PD_Success only after a complete transfer.
+ */
+static pd_status_t PD_I2cTransferBlocking(usb_pd_i2c_handle i2cHandle,
+                                          uint32_t slave, uint32_t registerAddr,
+                                          uint8_t registerLen, uint8_t *data,
+                                          uint32_t num, hal_i2c_direction_t direction)
 {
-    i2c_driver_adapter_t *i2cAdapter = (i2c_driver_adapter_t *)i2cHandle;
-    hal_i2c_master_transfer_t xfer;
-    hal_i2c_status_t i2cStatus;
-    volatile uint8_t retryCount = I2C_TRANSFER_RETRY_COUNT;
+    i2c_driver_adapter_t *adapter = (i2c_driver_adapter_t *)i2cHandle;
+    hal_i2c_master_transfer_t transfer = {0};
+    hal_i2c_status_t status = kStatus_HAL_I2cError;
 
-    if (i2cHandle == NULL)
+    if (!adapter || !data || !num || slave > 0x7fU || PD_I2cInInterrupt() ||
+        OSA_MutexLock(&adapter->i2cMutex[0], osaWaitForever_c) != KOSA_StatusSuccess)
     {
         return kStatus_PD_Error;
     }
 
-#if defined(SDK_OS_FREE_RTOS)
-    if (PD_CheckInterruptContext() == 0U)
-#endif
+    transfer.data = data;
+    transfer.dataSize = num;
+    transfer.subaddress = registerAddr;
+    transfer.subaddressSize = registerLen;
+    transfer.slaveAddress = (uint8_t)slave;
+    transfer.direction = direction;
+    for (unsigned attempt = 0; attempt < I2C_TRANSFER_RETRY_COUNT; ++attempt)
     {
-        if (OSA_MutexLock(&i2cAdapter->i2cMutex[0], osaWaitForever_c) != KOSA_StatusSuccess)
-        {
-            return kStatus_PD_Error;
-        }
-    }
-
-    xfer.data           = data;
-    xfer.dataSize       = (size_t)num;
-    xfer.flags          = (uint32_t)kHAL_I2cTransferDefaultFlag;
-    xfer.subaddress     = registerAddr;
-    xfer.subaddressSize = registerLen;
-    xfer.slaveAddress   = (uint8_t)slave;
-    xfer.direction      = direction;
-    do
-    {
-        i2cStatus = HAL_I2cMasterTransferBlocking(&i2cAdapter->i2cMasterHandleBuffer[0], &xfer);
-        if (i2cStatus == kStatus_HAL_I2cSuccess)
-        {
+        status = HAL_I2cMasterTransferBlocking(&adapter->i2cMasterHandleBuffer[0], &transfer);
+        if (status == kStatus_HAL_I2cSuccess)
             break;
-        }
-        else
-        {
-            (void)HAL_I2cMasterDeinit(&i2cAdapter->i2cMasterHandleBuffer[0]);
-            i2cAdapter->i2cReleaseBus();
-            (void)HAL_I2cMasterInit(&i2cAdapter->i2cMasterHandleBuffer[0], &i2cAdapter->i2cMasterConfig);
-        }
-    } while (--retryCount > 0U);
 
-#if defined(SDK_OS_FREE_RTOS)
-    if (PD_CheckInterruptContext() == 0U)
-#endif
-    {
-        if (OSA_MutexUnlock(&i2cAdapter->i2cMutex[0]) != KOSA_StatusSuccess)
+        // A missing controller is expected during selection. Recover only when a board
+        // provided a callback and another attempt can use the restarted driver.
+        if (adapter->i2cReleaseBus && attempt + 1U < I2C_TRANSFER_RETRY_COUNT)
         {
-            return kStatus_PD_Error;
+            if (HAL_I2cMasterDeinit(&adapter->i2cMasterHandleBuffer[0]) != kStatus_HAL_I2cSuccess)
+                break;
+            adapter->i2cReleaseBus();
+            if (HAL_I2cMasterInit(&adapter->i2cMasterHandleBuffer[0], &adapter->i2cMasterConfig) !=
+                kStatus_HAL_I2cSuccess)
+                break;
         }
     }
 
-    if (i2cStatus == kStatus_HAL_I2cSuccess)
-    {
-        return kStatus_PD_Success;
-    }
-    else
-    {
+    if (OSA_MutexUnlock(&adapter->i2cMutex[0]) != KOSA_StatusSuccess)
         return kStatus_PD_Error;
-    }
+    return status == kStatus_HAL_I2cSuccess ? kStatus_PD_Success : kStatus_PD_Error;
 }
 
 pd_status_t PD_I2cReadBlocking(usb_pd_i2c_handle i2cHandle,
@@ -224,7 +227,7 @@ pd_status_t PD_I2cReadBlocking(usb_pd_i2c_handle i2cHandle,
                                uint8_t *data,
                                uint32_t num)
 {
-    return PD_I2cTansferBlocking(i2cHandle, slave, registerAddr, registerLen, data, num, kHAL_I2cRead);
+    return PD_I2cTransferBlocking(i2cHandle, slave, registerAddr, registerLen, data, num, kHAL_I2cRead);
 }
 
 pd_status_t PD_I2cWriteBlocking(usb_pd_i2c_handle i2cHandle,
@@ -234,20 +237,5 @@ pd_status_t PD_I2cWriteBlocking(usb_pd_i2c_handle i2cHandle,
                                 uint8_t *data,
                                 uint32_t num)
 {
-    return PD_I2cTansferBlocking(i2cHandle, slave, registerAddr, registerLen, data, num, kHAL_I2cWrite);
+    return PD_I2cTransferBlocking(i2cHandle, slave, registerAddr, registerLen, data, num, kHAL_I2cWrite);
 }
-
-#if defined(SDK_OS_FREE_RTOS)
-static uint8_t PD_CheckInterruptContext(void)
-{
-#if defined(__GIC_PRIO_BITS)
-    if ((__get_CPSR() & CPSR_M_Msk) == 0x13)
-#else
-    if (__get_IPSR() != 0U)
-#endif
-    {
-        return 1;
-    }
-    return 0;
-}
-#endif

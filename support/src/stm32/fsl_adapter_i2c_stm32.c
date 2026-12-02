@@ -1,10 +1,10 @@
 /**
  * @file fsl_adapter_i2c_stm32.c
  * @brief I2C master HAL adapter for STM32 using Cube HAL
- * 
+ *
  * @details Implements platform-independent I2C abstraction on STM32 F3/F4/H7.
  *          Includes I2C bus release (clock stretching recovery) logic.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "usb_pd.h"
+#include "usb_pd_i2c.h"
 
 #if defined(STM32F3xx)
 #include "stm32f3xx_hal.h"
@@ -73,7 +74,7 @@ static const PD_I2cReleaseBus s_releaseHandlers[USB_PD_I2C_INSTANCE_COUNT] = {
 
 /**
  * @brief Check if an I2C instance number is valid
- * 
+ *
  * @param[in] instance I2C instance number
  * @return true if instance is within valid range, false otherwise
  */
@@ -84,13 +85,13 @@ static inline bool PD_I2cInstanceValid(uint8_t instance)
 
 /**
  * @brief Perform a memory-addressed I2C transfer (read or write)
- * 
+ *
  * @param[in] obj I2C handle object
  * @param[in,out] xfer Transfer descriptor (address, data, direction)
  * @param[in] timeout Timeout in milliseconds
- * 
+ *
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
- * 
+ *
  * @details Supports register read/write with 0, 1, or 2-byte sub-addresses.
  */
 static hal_i2c_status_t PD_I2cMemTransfer(hal_i2c_master_handle_obj_t *obj,
@@ -157,12 +158,12 @@ static hal_i2c_status_t PD_I2cMemTransfer(hal_i2c_master_handle_obj_t *obj,
 
 /**
  * @brief Initialize an I2C master handle
- * 
+ *
  * @param[out] handle Pointer to handle (will be allocated)
  * @param[in] config Configuration (instance number)
- * 
+ *
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
- * 
+ *
  * @note The hardware must first be configured via PD_I2cConfigureStm32().
  */
 hal_i2c_status_t HAL_I2cMasterInit(hal_i2c_master_handle_t *handle, const hal_i2c_master_config_t *config)
@@ -193,7 +194,7 @@ hal_i2c_status_t HAL_I2cMasterInit(hal_i2c_master_handle_t *handle, const hal_i2
 
 /**
  * @brief Deinitialize an I2C master handle
- * 
+ *
  * @param[in,out] handle Pointer to handle (will be freed and set to NULL)
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
  */
@@ -211,10 +212,10 @@ hal_i2c_status_t HAL_I2cMasterDeinit(hal_i2c_master_handle_t *handle)
 
 /**
  * @brief Perform a blocking I2C transfer
- * 
+ *
  * @param[in] handle I2C master handle
  * @param[in,out] xfer Transfer descriptor
- * 
+ *
  * @return kStatus_HAL_I2cSuccess on success, kStatus_HAL_I2cError otherwise
  */
 hal_i2c_status_t HAL_I2cMasterTransferBlocking(hal_i2c_master_handle_t *handle, hal_i2c_master_transfer_t *xfer)
@@ -230,9 +231,9 @@ hal_i2c_status_t HAL_I2cMasterTransferBlocking(hal_i2c_master_handle_t *handle, 
 
 /**
  * @brief Release a stuck I2C bus by toggling SCL/SDA pins
- * 
+ *
  * @param[in] instance I2C instance number
- * 
+ *
  * @details Generates 9 SCL clock cycles to release devices stuck in clock
  *          stretching. Temporarily reconfigures I2C pins as GPIO outputs.
  */
@@ -313,13 +314,13 @@ static void PD_I2cReleaseBus3(void)
 
 /**
  * @brief Configure I2C hardware for a specific instance
- * 
+ *
  * @param[in] instance I2C instance number (0-3)
  * @param[in] config Hardware configuration (HAL handle, GPIOs, timeout)
  * @param[out] releaseBusOut Pointer to receive bus release function pointer
- * 
+ *
  * @return kStatus_PD_Success on success, kStatus_PD_Error otherwise
- * 
+ *
  * @note This must be called before HAL_I2cMasterInit() for the instance.
  */
 pd_status_t PD_I2cConfigureStm32(uint8_t instance,

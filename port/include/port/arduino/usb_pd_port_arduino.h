@@ -1,10 +1,10 @@
 /**
  * @file usb_pd_port_arduino.h
  * @brief Arduino port layer public API for USB PD stack
- * 
+ *
  * @details Defines platform-specific configuration and cooperative scheduling
  *          functions for Arduino-based platforms using TwoWire I2C.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -16,7 +16,7 @@
 #include <stdint.h>
 
 #include "support/fsl_adapter_gpio.h"
-#include "usb_pd.h"
+#include "usb_pd_interface.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,7 +26,7 @@ struct TwoWire;
 
 /**
  * @brief Arduino-specific PHY configuration structure
- * 
+ *
  * @details Extends base pd_phy_config_t with TwoWire pointer, GPIO pin
  *          numbers, and I2C settings for Arduino environments.
  */
@@ -44,25 +44,25 @@ typedef struct _pd_phy_arduino_config
 
 /**
  * @brief Register a PD instance with the Arduino port layer
- * 
+ *
  * @param[in] instance Pointer to the PD instance to register
- * 
+ *
  * @note Starts micros() tracking when the first instance is registered
  */
 void PD_PortArduino_RegisterInstance(pd_instance_t *instance);
 
 /**
  * @brief Unregister a PD instance from the Arduino port layer
- * 
+ *
  * @param[in] instance Pointer to the PD instance to unregister
- * 
+ *
  * @note Stops tracking when the last instance is unregistered
  */
 void PD_PortArduino_UnregisterInstance(pd_instance_t *instance);
 
 /**
  * @brief Cooperative task tick - MUST be called from loop()
- * 
+ *
  * @note Call this function every iteration of loop() to drive the USB PD
  *       state machine. Missing calls will cause delayed timer events.
  */
@@ -70,14 +70,14 @@ void PD_PortArduino_TaskTick(void);
 
 /**
  * @brief Enter critical section (disable interrupts)
- * 
+ *
  * @note Arduino implementation uses noInterrupts()
  */
 void PD_PortArduino_EnterCritical(void);
 
 /**
  * @brief Exit critical section (re-enable interrupts)
- * 
+ *
  * @note Arduino implementation uses interrupts()
  */
 void PD_PortArduino_ExitCritical(void);

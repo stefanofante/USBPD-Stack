@@ -1,10 +1,10 @@
 /**
  * @file usb_pd_msg.c
  * @brief USB PD Message Handling Implementation
- * 
+ *
  * @details Implements USB PD message transmission, reception, and protocol handling.
  *          Manages message ID sequencing, GoodCRC handling, and message buffering.
- * 
+ *
  *          Key responsibilities:
  *          - Message ID management (0-7 counter per SOP type)
  *          - Message transmission with retry handling
@@ -12,25 +12,27 @@
  *          - Extended message chunking (PD 3.0)
  *          - Structured VDM transmission
  *          - Hard reset transmission/reception
- * 
+ *
  *          Message ID protocol:
  *          - Separate counters for SOP/SOP'/SOP''
  *          - Increment on successful transmission
  *          - Reset on hard reset or soft reset
  *          - Duplicate detection using received message ID cache
- * 
+ *
  *          Message flow:
  *          TX: PD_MsgSend() → PHY transmission → PD_MsgSendDone() callback
  *          RX: PHY reception → PD_MsgReceived() → Policy engine processing
- * 
+ *
  *          Header masking for cable communication:
  *          - SOP: All bits valid (0xFFFFFFFF)
  *          - SOP' cable: Mask certain bits (0xFFDFFFFF)
  *          - SOP' non-cable: Different mask (0xFEDFFFFF)
- * 
+ *
  * @copyright Copyright 2015 - 2017 NXP. All rights reserved.
- * @license SPDX-License-Identifier: BSD-3-Clause
+ * SPDX-License-Identifier: BSD-3-Clause
  */
+
+#include <string.h>
 
 #include "usb_pd_config.h"
 #include "usb_pd.h"
@@ -85,10 +87,10 @@ static inline void PD_MsgIncrMsgId(pd_instance_t *pdInstance, start_of_packet_t 
 
 /**
  * @brief Reset message handling subsystem
- * 
+ *
  * Resets all message IDs, PHY message function, and message state flags.
  * Called during initialization and hard reset recovery.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgReset(pd_instance_t *pdInstance)
@@ -104,10 +106,10 @@ void PD_MsgReset(pd_instance_t *pdInstance)
 
 /**
  * @brief Notify message send completion
- * 
+ *
  * Called by PHY layer when message transmission completes (success or failure).
  * Updates message ID on successful transmission, sets event flag for policy engine.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] result Send result (kStatus_PD_Success or error)
  */
@@ -152,13 +154,13 @@ static void PD_MsgCopy(void *dst, void *src, uint32_t size)
 
 /**
  * @brief Send PD message (control, data, or extended)
- * 
+ *
  * Constructs and sends USB PD message with proper header formatting:
  * - Sets message type, data role, power role, spec revision
  * - Assigns message ID and increments on success
  * - Handles SOP/SOP'/SOP'' header masking
  * - Copies data objects to send buffer
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] sop Start of packet type (SOP/SOP'/SOP'')
  * @param[in] msgType Message type (control/data/extended)
@@ -231,6 +233,7 @@ pd_status_t PD_MsgSend(
     return pdInstance->sendingResult;
 }
 
+#if (defined PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
 /*!
  * @brief Send extended message.
  *
@@ -249,7 +252,6 @@ pd_status_t PD_MsgSend(
  *
  * @return kStatus_PD_Error or kStatus_PD_Success.
  */
-#if (defined PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
 pd_status_t PD_MsgSendExtendedMsg(pd_instance_t *pdInstance,
                                   start_of_packet_t sop,
                                   message_type_t extMsgType,
@@ -323,10 +325,10 @@ pd_status_t PD_MsgSendStructuredVDM(pd_instance_t *pdInstance,
 
 /**
  * @brief Handle hard reset reception
- * 
+ *
  * Called by PHY when hard reset received on CC line. Resets all message IDs
  * and posts hard reset event to policy engine.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgReceivedHardReset(pd_instance_t *pdInstance)
@@ -338,10 +340,10 @@ void PD_MsgReceivedHardReset(pd_instance_t *pdInstance)
 
 /**
  * @brief Transmit hard reset or cable reset
- * 
+ *
  * Initiates hard reset (clears message state) or cable reset (SOP' targeted).
  * Resets all message IDs and triggers PHY to send reset signaling.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] hardResetOrCableReset 0 for hard reset, 1 for cable reset
  */
@@ -380,13 +382,13 @@ void PD_MsgSendHardOrCableReset(pd_instance_t *pdInstance, uint8_t hardResetOrCa
 
 /**
  * @brief Process received message from PHY
- * 
+ *
  * Handles message reception from PHY layer:
  * - Validates message header and SOP type
  * - Checks message ID for duplicates
  * - Caches received data for policy engine
  * - Posts message received event
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] rxResult RX result structure from PHY
  */
@@ -438,10 +440,10 @@ void PD_MsgReceived(pd_instance_t *pdInstance, pd_phy_rx_result_t *rxResult)
 
 /**
  * @brief Stop message reception
- * 
+ *
  * Disables message reception in PHY. Used during disconnection or
  * when transitioning to states that don't accept messages.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgStopReceive(pd_instance_t *pdInstance)
@@ -463,10 +465,10 @@ void PD_MsgStopReceive(pd_instance_t *pdInstance)
 
 /**
  * @brief Start message reception
- * 
+ *
  * Enables message reception in PHY. Called when entering states that
  * should monitor for incoming PD messages.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgStartReceive(pd_instance_t *pdInstance)
@@ -481,10 +483,10 @@ void PD_MsgStartReceive(pd_instance_t *pdInstance)
 
 /**
  * @brief Check for and initiate message reception
- * 
+ *
  * Initiates PHY-level reception if receive state is idle and a buffer
  * is available. Called periodically to monitor for incoming messages.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgReceive(pd_instance_t *pdInstance)
@@ -525,11 +527,11 @@ void PD_MsgReceive(pd_instance_t *pdInstance)
 
 /**
  * @brief Get message reception result
- * 
+ *
  * Checks if message reception has completed and processes the received
  * message. Handles extended message chunking if enabled. Returns success
  * status and prepares next reception.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return uint8_t 1 if message received successfully, 0 otherwise
  */
@@ -635,10 +637,10 @@ uint8_t PD_MsgGetReceiveResult(pd_instance_t *pdInstance)
 
 /**
  * @brief Check if message reception is pending
- * 
+ *
  * Returns whether a receive operation has completed and is waiting
  * to be processed by policy engine.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return uint8_t 1 if reception pending, 0 otherwise
  */
@@ -650,11 +652,11 @@ uint8_t PD_MsgRecvPending(pd_instance_t *pdInstance)
 #if defined(PD_CONFIG_PD3_AMS_COLLISION_AVOID_ENABLE) && (PD_CONFIG_PD3_AMS_COLLISION_AVOID_ENABLE)
 /**
  * @brief Start AMS as source (PD 3.0 collision avoidance)
- * 
+ *
  * Implements PD 3.0 AMS collision avoidance by setting Rp to 1.5A and
  * waiting tSinkTx before starting source-initiated AMS. Only active
  * when PD_CONFIG_PD3_AMS_COLLISION_AVOID_ENABLE is defined.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return uint8_t 1 to start AMS, 0 to wait
  */
@@ -707,11 +709,11 @@ uint8_t PD_MsgSrcStartCommand(pd_instance_t *pdInstance)
 
 /**
  * @brief End AMS as source (PD 3.0 collision avoidance)
- * 
+ *
  * Restores Rp to 3.0A after completing source-initiated AMS, allowing
  * sink to initiate messages again. Only active when collision avoidance
  * is enabled.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgSrcEndCommand(pd_instance_t *pdInstance)
@@ -729,11 +731,11 @@ void PD_MsgSrcEndCommand(pd_instance_t *pdInstance)
 
 /**
  * @brief Check if sink can start command (PD 3.0 collision avoidance)
- * 
+ *
  * Implements PD 3.0 sink-side AMS collision avoidance by checking if
  * source's Rp is at 3.0A before initiating sink-originated AMS. Returns
  * 0 if Rp is 1.5A (source owns AMS), 1 if safe to proceed.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] command Command to be executed
  * @return uint8_t 1 if allowed to start, 0 to wait

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Added `usbpd::Port`, read-only controller detection and shared C++ Alternate Mode policy.
+- Added the FUSB302B board and mode adapters with an optional local vendor-core dependency.
+- Integrated the PTN5110 startup VCONN and receive-count fixes from MCUXpresso 26.09.00.
+- Fixed cooperative waits, ISR notification paths and Structured VDM completion handling.
+- Added Linux tests and Arduino, ESP-IDF and STM32Cube examples.
+
+
 ## [Unreleased]
 
 - Document pending work after recent restructuring.

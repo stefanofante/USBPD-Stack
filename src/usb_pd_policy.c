@@ -1,11 +1,11 @@
 /**
  * @file usb_pd_policy.c
  * @brief USB PD Policy Engine State Machine Implementation
- * 
+ *
  * @details Implements the complete USB Power Delivery Policy Engine (PE) state machine
  *          per USB PD 2.0/3.0 specification. This is the largest and most complex file
  *          in the stack, containing ~9300 lines of state machine logic.
- * 
+ *
  *          Policy Engine responsibilities:
  *          - Source policy: Send capabilities, evaluate requests, control VBUS
  *          - Sink policy: Request power, evaluate source capabilities
@@ -16,25 +16,25 @@
  *          - Cable discovery and communication (SOP'/SOP'')
  *          - BIST (Built-In Self Test) modes
  *          - PPS (Programmable Power Supply) support
- * 
+ *
  *          State machine organization:
  *          - Primary state (psmCurState/psmNewState): Main PE state
  *          - Secondary states (psmSecondaryState[]): VDM state machines
  *          - Auto policy state: Automatic swap negotiation
- * 
+ *
  *          Key constants (USB PD spec):
  *          - N_CAPS_COUNT: 50 - max source capability message retries
  *          - N_HARD_RESET_COUNT: 2 - hard reset retry limit
  *          - N_DISCOVER_IDENTITY_COUNTER: 20 - cable discovery retries
- * 
+ *
  *          This file integrates with:
  *          - usb_pd_msg.c - message transmission/reception
  *          - usb_pd_connect.c - Type-C connection management
  *          - usb_pd_timer.c - protocol timing
  *          - usb_pd_alt_mode.c - alternate mode entry/exit
- * 
+ *
  * @copyright Copyright 2015 - 2017 NXP. All rights reserved.
- * @license SPDX-License-Identifier: BSD-3-Clause
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include <string.h>
@@ -7312,7 +7312,7 @@ static void PD_PsmVdmIdleProcessPdMessage(pd_instance_t *pdInstance,
         {
             if (triggerInfo->vdmHeader.bitFields.commandType == (uint8_t)kVDM_Initiator)
             {
-                pd_svdm_command_request_t commandVdmRequest;
+                pd_svdm_command_request_t commandVdmRequest = {0};
                 uint8_t needReply = 0;
 
                 if ((triggerInfo->vdmHeader.bitFields.command >= (uint8_t)kVDM_DiscoverIdentity) &&
@@ -7352,6 +7352,12 @@ static void PD_PsmVdmIdleProcessPdMessage(pd_instance_t *pdInstance,
                 commandVdmRequest.vdoSop                           = (uint8_t)triggerInfo->pdMsgSop;
                 commandVdmRequest.vdmHeader.structuredVdmHeaderVal = triggerInfo->vdmHeader.structuredVdmHeaderVal;
 
+                if (triggerInfo->msgHeader.bitFields.NumOfDataObjs > 1U)
+                {
+                    commandVdmRequest.vdoCount = triggerInfo->msgHeader.bitFields.NumOfDataObjs - 1U;
+                    commandVdmRequest.vdoData = triggerInfo->pdMsgDataBuffer + 1U;
+                }
+
                 /* process the message and get the reply data */
                 /* special process */
                 switch ((pd_vdm_command_t)triggerInfo->vdmHeader.bitFields.command)
@@ -7360,8 +7366,6 @@ static void PD_PsmVdmIdleProcessPdMessage(pd_instance_t *pdInstance,
                         needReply = 1;
                         if (triggerInfo->vdmHeader.bitFields.SVID == PD_STANDARD_ID)
                         {
-                            commandVdmRequest.vdoData  = NULL;
-                            commandVdmRequest.vdoCount = 0;
                             (void)PD_DpmAppCallback(pdInstance, PD_DPM_STRUCTURED_VDM_REQUEST, &commandVdmRequest, 0);
 
                             if ((commandVdmRequest.vdoData != NULL) && (pdInstance->revision < PD_SPEC_REVISION_30))
@@ -7418,18 +7422,11 @@ static void PD_PsmVdmIdleProcessPdMessage(pd_instance_t *pdInstance,
                         break;
 
                     case kVDM_EnterMode:
-                        if (triggerInfo->msgHeader.bitFields.NumOfDataObjs >= 1U)
-                        {
-                            commandVdmRequest.vdoCount = 1;
-                            commandVdmRequest.vdoData  = triggerInfo->pdMsgDataBuffer + 1U;
-                        }
                         needReply = 1;
                         (void)PD_DpmAppCallback(pdInstance, PD_DPM_STRUCTURED_VDM_REQUEST, &commandVdmRequest, 0);
                         break;
 
                     case kVDM_ExitMode:
-                        pdInstance->psmVdmActiveModeValidMask &=
-                            ~((uint8_t)0x01U << triggerInfo->vdmHeader.bitFields.objPos);
                         pdInstance->vdmExitReceived[statIndex] = 0;
                         needReply                              = 1;
                         (void)PD_DpmAppCallback(pdInstance, PD_DPM_STRUCTURED_VDM_REQUEST, &commandVdmRequest, 0);
@@ -7446,11 +7443,6 @@ static void PD_PsmVdmIdleProcessPdMessage(pd_instance_t *pdInstance,
                         break;
 
                     case kVDM_Attention:
-                        if (triggerInfo->msgHeader.bitFields.NumOfDataObjs >= 1U)
-                        {
-                            commandVdmRequest.vdoCount = 1;
-                            commandVdmRequest.vdoData  = triggerInfo->pdMsgDataBuffer + 1U;
-                        }
                         needReply = 0;
                         (void)PD_DpmAppCallback(pdInstance, PD_DPM_STRUCTURED_VDM_REQUEST, &commandVdmRequest, 0);
                         break;
@@ -7510,16 +7502,26 @@ static void PD_PsmVdmIdleProcessPdMessage(pd_instance_t *pdInstance,
                     else if (commandVdmRequest.requestResultStatus == (uint8_t)kCommandResult_VDMACK)
                     {
                         reponseVdmHeader.bitFields.commandType = (uint32_t)kVDM_ResponderACK;
-                        if (PD_MsgSendStructuredVDM(pdInstance, (start_of_packet_t)statIndex, reponseVdmHeader,
-                                                    commandVdmRequest.vdoCount,
-                                                    (uint32_t *)commandVdmRequest.vdoData) == kStatus_PD_Success)
+                        const uint8_t command = (uint8_t)triggerInfo->vdmHeader.bitFields.command;
+                        pd_svdm_sent_t sent = {reponseVdmHeader.structuredVdmHeaderVal, false};
+                        sent.success = PD_MsgSendStructuredVDM(pdInstance, (start_of_packet_t)statIndex,
+                                                              reponseVdmHeader, commandVdmRequest.vdoCount,
+                                                              commandVdmRequest.vdoData) == kStatus_PD_Success;
+                        if (sent.success && command == (uint8_t)kVDM_EnterMode)
                         {
-                            if (triggerInfo->vdmHeader.bitFields.command == (uint8_t)kVDM_EnterMode)
-                            {
-                                pdInstance->psmVdmActiveModeValidMask |=
-                                    ((uint8_t)0x01U << triggerInfo->vdmHeader.bitFields.objPos);
-                            }
+                            pdInstance->psmVdmActiveModeValidMask |=
+                                (uint8_t)(1U << triggerInfo->vdmHeader.bitFields.objPos);
                         }
+                        else if (sent.success && command == (uint8_t)kVDM_ExitMode)
+                        {
+                            const uint8_t position = (uint8_t)triggerInfo->vdmHeader.bitFields.objPos;
+                            if (position == 7U)
+                                pdInstance->psmVdmActiveModeValidMask = 0;
+                            else
+                                pdInstance->psmVdmActiveModeValidMask &= (uint8_t)~(1U << position);
+                        }
+                        /* Publish PHY completion so route ownership follows the actual ACK. */
+                        (void)PD_DpmAppCallback(pdInstance, PD_DPM_STRUCTURED_VDM_ACK_SENT, &sent, 0);
                     }
                     else
                     {
@@ -7662,7 +7664,13 @@ static pd_psm_state_t PD_PsmVdmResponseHandler(pd_instance_t *pdInstance,
         }
         else
         {
-            expected = 1;
+            const pd_structured_vdm_header_t request =
+                pdInstance->structuredVdmCommandParameter.vdmHeader;
+            const bool modeChange = (vdmMsgType == (uint8_t)kVDM_EnterMode) ||
+                                    (vdmMsgType == (uint8_t)kVDM_ExitMode);
+            expected = (triggerInfo->vdmHeader.bitFields.SVID == request.bitFields.SVID) &&
+                       (triggerInfo->vdmHeader.bitFields.objPos == request.bitFields.objPos) &&
+                       (!modeChange || triggerInfo->msgHeader.bitFields.NumOfDataObjs == 1U);
         }
     }
 
@@ -8192,7 +8200,7 @@ static uint8_t PD_PsmSecondaryStateHandler(pd_instance_t *pdInstance,
                    Prevent that psmSecondaryState is not equal to PSM_IDLE when receiving a Exit Mode command. */
                 if (pdInstance->vdmExitReceived[statIndex] != 0U)
                 {
-                    pd_svdm_command_request_t commandVdmRequest;
+                    pd_svdm_command_request_t commandVdmRequest = {0};
                     pd_structured_vdm_header_t reponseVdmHeader;
                     commandVdmRequest.vdmHeader.structuredVdmHeaderVal = pdInstance->vdmExitReceived[statIndex];
                     pdInstance->vdmExitReceived[statIndex]             = 0;
@@ -8326,7 +8334,7 @@ static uint8_t PD_CheckWhetherInitiateCableDiscoveryIdentityOrNot(pd_instance_t 
 
 static pd_state_machine_state_t PD_PsmStateMachine(pd_instance_t *pdInstance)
 {
-    pd_state_machine_state_t returnVal = kSM_Continue;
+    pd_state_machine_state_t returnVal;
 
     /* Did we do anything in Step A or B or C */
     /* Step A: common process */
@@ -8471,11 +8479,11 @@ uint8_t PD_PsmCheckVsafe5V(pd_instance_t *pdInstance)
 /* 0 - timeout, other values - the remaining time. */
 /**
  * @brief Wait for timer with event checking
- * 
+ *
  * Starts timer and waits for timeout or specified event. Handles disconnection
  * and other PD events during wait. Useful for state machine delays with
  * early exit on events.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] timrName Timer to start
  * @param[in] timrTime Timer duration in ms
@@ -8520,12 +8528,12 @@ uint16_t PD_PsmTimerWait(pd_instance_t *pdInstance, tTimer_t timrName, uint16_t 
 ******************************************************************************/
 /**
  * @brief Process PD port task events
- * 
+ *
  * Handles event flags posted to PD task:
  * - PHY_STATE_CHANGE: Update PHY state from TCPC
  * - Clears non-critical events when state machine inactive (detached)
  * - Preserves critical events (PHY state, FR_Swap) for processing
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] eventSet Event flags that are set
  */
@@ -8558,7 +8566,7 @@ void PD_PortTaskEventProcess(pd_instance_t *pdInstance, uint32_t eventSet)
 
 /**
  * @brief Main PD stack state machine
- * 
+ *
  * Central coordinator for USB PD stack operation. Executes one iteration of:
  * 1. Type-C connection state machine (PD_ConnectCheck)
  * 2. VBUS discharge control based on connection state
@@ -8566,9 +8574,9 @@ void PD_PortTaskEventProcess(pd_instance_t *pdInstance, uint32_t eventSet)
  * 4. Message reception handling
  * 5. Auto policy state machine (if enabled)
  * 6. DPM state machine integration
- * 
+ *
  * Called from PD_InstanceTask() or PD_Task() when events pending.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_StackStateMachine(pd_instance_t *pdInstance)
@@ -8595,7 +8603,7 @@ void PD_StackStateMachine(pd_instance_t *pdInstance)
     PD_LowPowerTransition(pdInstance);
 #endif
 
-#if (defined PD_CONFIG_COMMON_TASK) && (PD_CONFIG_COMMON_TASK)
+#if ((defined PD_CONFIG_COMMON_TASK) && (PD_CONFIG_COMMON_TASK)) || defined(USBPD_PORT_POLLING)
     (void)OSA_EventWait(pdInstance->taskEventHandle, PD_TASK_EVENT_ALL, 0, 0, &taskEventSet);
 #else
     (void)OSA_EventWait(pdInstance->taskEventHandle, PD_TASK_EVENT_ALL, 0, pdInstance->taskWaitTime, &taskEventSet);
@@ -8838,9 +8846,9 @@ void PD_StackStateMachine(pd_instance_t *pdInstance)
 
 /**
  * @brief Control VBUS discharge
- * 
+ *
  * Enables/disables VBUS discharge path via PHY control.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] enable 1 to enable discharge, 0 to disable
  */
@@ -8852,9 +8860,9 @@ void PD_DpmDischargeVbus(pd_instance_t *pdInstance, uint8_t enable)
 #if defined(PD_CONFIG_VCONN_SUPPORT) && (PD_CONFIG_VCONN_SUPPORT)
 /**
  * @brief Control VCONN discharge
- * 
+ *
  * Enables/disables VCONN discharge path via PHY control.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] enable 1 to enable discharge, 0 to disable
  */
@@ -8865,10 +8873,10 @@ void PD_DpmDischargeVconn(pd_instance_t *pdInstance, uint8_t enable)
 
 /**
  * @brief Control VCONN output
- * 
+ *
  * Enables/disables VCONN sourcing via application callback.
  * Only functional if VCONN support enabled in port configuration.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] enable 1 to enable VCONN, 0 to disable
  */
@@ -9392,10 +9400,10 @@ pd_status_t PD_Control(pd_handle pdHandle, uint32_t controlCode, void *param)
 
 /**
  * @brief Alternate mode DPM callback forwarder
- * 
+ *
  * Forwards alternate mode events from alt mode layer to application
  * callback. Provides abstraction layer between alt mode and DPM.
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] event DPM callback event type
  * @param[in] param Event-specific parameter

@@ -1,7 +1,7 @@
 /**
  * @file usb_pd_interface.h
  * @brief USB PD Stack Interface Definitions and API
- * 
+ *
  * @details This header defines the core USB PD stack interface including:
  *          - PD instance structure containing complete state machine context
  *          - Task event definitions for PD event-driven architecture
@@ -9,7 +9,7 @@
  *          - Auto policy state machine for automatic PD negotiation
  *          - Connection state tracking and management
  *          - API declarations for stack initialization, task scheduling, PHY control
- * 
+ *
  *          The pd_instance_t structure is the central data container holding:
  *          - Physical layer interface (PTN5110/PTN5100 TCPC)
  *          - Timer state (bitmap arrays for 46 timers)
@@ -17,7 +17,7 @@
  *          - Policy engine state (PSM states, auto policy, VDM handling)
  *          - Type-C connection state (CC monitoring, role tracking)
  *          - Power delivery state (PDOs, RDO, explicit contract flags)
- * 
+ *
  *          Event-driven architecture uses OSA event flags to coordinate:
  *          - Hard reset reception
  *          - PD message arrival
@@ -25,16 +25,18 @@
  *          - Message send completion
  *          - Timer expiration
  *          - PHY state changes
- * 
+ *
  * @copyright Copyright 2016 - 2017 NXP. All rights reserved.
- * @license SPDX-License-Identifier: BSD-3-Clause
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #ifndef __PD_INTERFACE_H__
 #define __PD_INTERFACE_H__
 
+#include "usb_pd.h"
 #include "usb_pd_i2c.h"
 #include "usb_pd_spec.h"
+#include "usb_pd_phy.h"
 #include "support/fsl_adapter_gpio.h"
 #include "support/fsl_os_abstraction.h"
 #include "usb_pd_timer.h"
@@ -57,7 +59,9 @@
 #define PSM_SECONDARY_STATE_COUNT (3U)
 
 /** @brief Debug accessory role configuration */
+#ifndef PD_CONFIG_DEBUG_ACCESSORY_ROLE
 #define PD_CONFIG_DEBUG_ACCESSORY_ROLE (CONFIG_DEBUG_ACCESSORY_DTS)
+#endif
 
 /** @brief PD task event wait time (wait forever) */
 #define PD_WAIT_EVENT_TIME (osaWaitForever_c)
@@ -107,7 +111,7 @@
 
 /**
  * @brief Debug accessory role types
- * 
+ *
  * Defines the role of debug accessory per Type-C specification.
  */
 typedef enum
@@ -119,7 +123,7 @@ typedef enum
 
 /**
  * @brief Automatic policy state machine states
- * 
+ *
  * State machine for automatic PD policy negotiation including power role swap,
  * data role swap, and VCONN swap operations. Runs in ready state to optimize
  * power delivery configuration.
@@ -143,7 +147,7 @@ typedef enum _pd_auto_policy_state
 
 /**
  * @brief Connection state enumeration
- * 
+ *
  * Indicates the stability and validity of Type-C connection.
  */
 typedef enum _pd_connect_state
@@ -155,7 +159,7 @@ typedef enum _pd_connect_state
 
 /**
  * @brief TCPC register cache structure
- * 
+ *
  * Caches frequently accessed TCPC registers to minimize I2C transactions
  * and improve performance. Organized by register functional groups.
  */
@@ -173,7 +177,7 @@ typedef struct
     struct
     {
         uint16_t alert;             /**< Alert register */
-    } INTERRUPT;
+    } INTERRUPT_STATUS;
     struct
     {
         uint16_t alert_mask;           /**< Alert mask register */
@@ -206,17 +210,17 @@ typedef struct
 
 /**
  * @brief PD stack instance structure
- * 
+ *
  * Complete context for a single USB PD port instance. Contains all state machine
  * variables, message buffers, timer state, configuration, and callback references.
  * This is the central data structure passed to all PD stack API functions.
- * 
+ *
  * Memory layout optimized for:
  * - Fast event-driven processing (event handle at top)
  * - Minimal I2C overhead (TCPC register cache)
  * - Efficient timer handling (bitmap arrays for 46 timers)
  * - Extended message support (up to 266-byte messages)
- * 
+ *
  * Key functional areas:
  * - Configuration: pdConfig, pdPowerPortConfig, phyInterface
  * - Event coordination: taskEventHandle, taskWaitTime
@@ -473,7 +477,7 @@ typedef struct _pd_instance
 
 /**
  * @brief Check if PD stack has pending events
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return 1 if events are pending, 0 if no events
  */
@@ -481,10 +485,10 @@ uint8_t PD_StackHasPendingEvent(pd_instance_t *pdInstance);
 
 /**
  * @brief Set event flag for PD task
- * 
+ *
  * Posts an event to the PD task event handle to trigger state machine processing.
  * Used throughout the stack to signal message reception, timer expiration, etc.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] event Event flag bits (see PD_TASK_EVENT_* defines)
  */
@@ -492,10 +496,10 @@ void PD_StackSetEvent(pd_instance_t *pdInstance, uint32_t event);
 
 /**
  * @brief Control physical layer operations
- * 
+ *
  * Generic PHY control interface for operations like enabling interrupts,
  * updating state, controlling VBUS/VCONN, etc.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] control PHY control command
  * @param[in,out] param Command-specific parameter
@@ -505,10 +509,10 @@ pd_status_t PD_PhyControl(pd_instance_t *pdInstance, pd_phy_control_t control, v
 
 /**
  * @brief Blocking microsecond delay
- * 
+ *
  * Busy-wait delay for short timing requirements. Weak function that can be
  * overridden with platform-specific implementation.
- * 
+ *
  * @param[in] us Delay duration in microseconds
  */
 void PD_WaitUsec(uint32_t us);
@@ -517,7 +521,7 @@ void PD_WaitUsec(uint32_t us);
 
 /**
  * @brief Set VBUS power state progress
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] state VBUS power progress state
  */
@@ -525,7 +529,7 @@ void PD_ConnectSetPowerProgress(pd_instance_t *pdInstance, pd_vbus_power_progres
 
 /**
  * @brief Get initial Type-C role state
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return Initial Type-C state based on configuration
  */
@@ -533,7 +537,7 @@ TypeCState_t PD_ConnectGetInitRoleState(pd_instance_t *pdInstance);
 
 /**
  * @brief Initialize Type-C role state machine
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] errorRecovery 1 if initializing from error recovery, 0 otherwise
  */
@@ -541,7 +545,7 @@ void PD_ConnectInitRole(pd_instance_t *pdInstance, uint8_t errorRecovery);
 
 /**
  * @brief Set power role after power role swap
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] powerRole New power role (source/sink)
  */
@@ -549,7 +553,7 @@ void PD_ConnectSetPRSwapRole(pd_instance_t *pdInstance, pd_power_role_t powerRol
 
 /**
  * @brief Handle alternate mode entry failure
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] pdConnected 1 if PD connected, 0 otherwise
  */
@@ -557,7 +561,7 @@ void PD_ConnectAltModeEnterFail(pd_instance_t *pdInstance, uint8_t pdConnected);
 
 /**
  * @brief Get connection state
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return Connection state (stable/connected/disconnected)
  */
@@ -565,7 +569,7 @@ pd_connect_state_t PD_ConnectState(pd_instance_t *pdInstance);
 
 /**
  * @brief Check and update connection state
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return Updated connection state
  */
@@ -573,7 +577,7 @@ pd_connect_state_t PD_ConnectCheck(pd_instance_t *pdInstance);
 
 /**
  * @brief Get current Type-C state machine state
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return Current Type-C state
  */
@@ -583,14 +587,14 @@ TypeCState_t PD_ConnectGetStateMachine(pd_instance_t *pdInstance);
 
 /**
  * @brief Reset message handling subsystem
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgReset(pd_instance_t *pdInstance);
 
 /**
  * @brief Notify message send completion
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] result Send result status
  */
@@ -598,7 +602,7 @@ void PD_MsgSendDone(pd_instance_t *pdInstance, pd_status_t result);
 
 /**
  * @brief Send PD message
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] sop Start of packet type (SOP/SOP'/SOP'')
  * @param[in] msgType Message type
@@ -612,7 +616,7 @@ pd_status_t PD_MsgSend(
 #if (defined PD_CONFIG_EXTENDED_MSG_SUPPORT) && (PD_CONFIG_EXTENDED_MSG_SUPPORT)
 /**
  * @brief Send extended PD message (up to 266 bytes)
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] sop Start of packet type
  * @param[in] extMsgType Extended message type
@@ -638,7 +642,7 @@ pd_status_t PD_MsgSendExtendedMsg(pd_instance_t *pdInstance,
     (defined(PD_CONFIG_SRC_AUTO_DISCOVER_CABLE_PLUG) && (PD_CONFIG_SRC_AUTO_DISCOVER_CABLE_PLUG))
 /**
  * @brief Send structured VDM (Vendor Defined Message)
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] sop Start of packet type
  * @param[in] reponseVdmHeader VDM header structure
@@ -655,14 +659,14 @@ pd_status_t PD_MsgSendStructuredVDM(pd_instance_t *pdInstance,
 
 /**
  * @brief Handle hard reset reception
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgReceivedHardReset(pd_instance_t *pdInstance);
 
 /**
  * @brief Send hard reset or cable reset
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] hardResetOrCableReset 1 for hard reset, 0 for cable reset
  */
@@ -670,7 +674,7 @@ void PD_MsgSendHardOrCableReset(pd_instance_t *pdInstance, uint8_t hardResetOrCa
 
 /**
  * @brief Process received message from PHY
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] rxResult RX result structure from PHY
  */
@@ -678,28 +682,28 @@ void PD_MsgReceived(pd_instance_t *pdInstance, pd_phy_rx_result_t *rxResult);
 
 /**
  * @brief Stop message reception
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgStopReceive(pd_instance_t *pdInstance);
 
 /**
  * @brief Start message reception
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgStartReceive(pd_instance_t *pdInstance);
 
 /**
  * @brief Check for received messages
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgReceive(pd_instance_t *pdInstance);
 
 /**
  * @brief Get receive result status
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return Receive result status
  */
@@ -707,7 +711,7 @@ uint8_t PD_MsgGetReceiveResult(pd_instance_t *pdInstance);
 
 /**
  * @brief Check if message receive is pending
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return 1 if receive pending, 0 otherwise
  */
@@ -716,7 +720,7 @@ uint8_t PD_MsgRecvPending(pd_instance_t *pdInstance);
 #if defined(PD_CONFIG_PD3_AMS_COLLISION_AVOID_ENABLE) && (PD_CONFIG_PD3_AMS_COLLISION_AVOID_ENABLE)
 /**
  * @brief Check if source can start AMS (Atomic Message Sequence)
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return 1 if can start, 0 otherwise
  */
@@ -724,14 +728,14 @@ uint8_t PD_MsgSrcStartCommand(pd_instance_t *pdInstance);
 
 /**
  * @brief End source AMS command
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_MsgSrcEndCommand(pd_instance_t *pdInstance);
 
 /**
  * @brief Check if sink can start command (collision avoidance)
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] command DPM command to check
  * @return 1 if can start, 0 otherwise
@@ -743,7 +747,7 @@ uint8_t PD_MsgSnkCheckStartCommand(pd_instance_t *pdInstance, pd_command_t comma
 
 /**
  * @brief Check if VBUS is at vSafe0V
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return 1 if at vSafe0V, 0 otherwise
  */
@@ -751,7 +755,7 @@ uint8_t PD_PsmCheckVsafe0V(pd_instance_t *pdInstance);
 
 /**
  * @brief Check if VBUS is at vSafe5V
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @return 1 if at vSafe5V, 0 otherwise
  */
@@ -759,7 +763,7 @@ uint8_t PD_PsmCheckVsafe5V(pd_instance_t *pdInstance);
 
 /**
  * @brief Wait for timer with event checking
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] timrName Timer identifier
  * @param[in] timrTime Timer duration in ms
@@ -770,7 +774,7 @@ uint16_t PD_PsmTimerWait(pd_instance_t *pdInstance, tTimer_t timrName, uint16_t 
 
 /**
  * @brief Process port task events
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] eventSet Event flags that are set
  */
@@ -778,17 +782,17 @@ void PD_PortTaskEventProcess(pd_instance_t *pdInstance, uint32_t eventSet);
 
 /**
  * @brief Main PD stack state machine
- * 
+ *
  * Executes one iteration of Type-C connection detection and PD policy engine.
  * Should be called from PD task when events are pending.
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  */
 void PD_StackStateMachine(pd_instance_t *pdInstance);
 
 /**
  * @brief Control VBUS discharge
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] enable 1 to enable discharge, 0 to disable
  */
@@ -797,7 +801,7 @@ void PD_DpmDischargeVbus(pd_instance_t *pdInstance, uint8_t enable);
 #if defined(PD_CONFIG_VCONN_SUPPORT) && (PD_CONFIG_VCONN_SUPPORT)
 /**
  * @brief Control VCONN discharge
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] enable 1 to enable discharge, 0 to disable
  */
@@ -805,7 +809,7 @@ void PD_DpmDischargeVconn(pd_instance_t *pdInstance, uint8_t enable);
 
 /**
  * @brief Control VCONN output
- * 
+ *
  * @param[in] pdInstance PD instance pointer
  * @param[in] enable 1 to enable VCONN, 0 to disable
  */
@@ -814,9 +818,9 @@ void PD_DpmSetVconn(pd_instance_t *pdInstance, uint8_t enable);
 
 /**
  * @brief Alternate mode DPM callback
- * 
+ *
  * Called by alternate mode layer to notify DPM of events.
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] event DPM callback event type
  * @param[in] param Event-specific parameter

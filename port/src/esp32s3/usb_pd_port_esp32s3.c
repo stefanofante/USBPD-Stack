@@ -1,16 +1,16 @@
 /**
  * @file usb_pd_port_esp32s3.c
  * @brief ESP32-S3 port layer implementation for USB PD stack
- * 
+ *
  * @details Provides FreeRTOS-based timer orchestration for ESP32-S3 platform
  *          with ESP-IDF. Uses a 1ms software timer to drive the PD stack's
  *          protocol timing.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
 
-#include "usb_pd_port_esp32s3.h"
+#include "port/esp32s3/usb_pd_port_esp32s3.h"
 
 #if defined(PD_CONFIG_TARGET_ESP32S3) && (PD_CONFIG_TARGET_ESP32S3)
 
@@ -35,10 +35,10 @@ static pd_instance_t *s_registeredInstances[PD_CONFIG_MAX_PORT];
 
 /**
  * @brief FreeRTOS timer callback invoked every 1ms
- * 
+ *
  * @details Takes a critical-section snapshot of all registered PD instances
  *          and invokes the protocol timer for each active instance.
- * 
+ *
  * @param[in] timer FreeRTOS timer handle (unused)
  */
 static void PD_PortEsp32S3_TimerCallback(TimerHandle_t timer)
@@ -47,9 +47,9 @@ static void PD_PortEsp32S3_TimerCallback(TimerHandle_t timer)
 
     pd_instance_t *snapshot[PD_CONFIG_MAX_PORT] = {0};
 
-    taskENTER_CRITICAL();
+    OSA_ENTER_CRITICAL();
     memcpy(snapshot, s_registeredInstances, sizeof(snapshot));
-    taskEXIT_CRITICAL();
+    OSA_EXIT_CRITICAL();
 
     for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
     {
@@ -62,7 +62,7 @@ static void PD_PortEsp32S3_TimerCallback(TimerHandle_t timer)
 
 /**
  * @brief Lazy initialization helper for the FreeRTOS timer
- * 
+ *
  * @details Creates a static software timer with 1ms period if not already created.
  *          The timer runs continuously (auto-reload) when started.
  */
@@ -81,12 +81,12 @@ static void PD_PortEsp32S3_EnsureTimer(void)
 
 /**
  * @brief Register a PD instance with the ESP32-S3 port layer
- * 
+ *
  * @details Adds the instance to the scheduler and starts the FreeRTOS timer
  *          if this is the first active instance. Safe to call from task context.
- * 
+ *
  * @param[in] instance Pointer to the PD instance to register
- * 
+ *
  * @note The timer is started automatically when the first instance is registered
  */
 void PD_PortEsp32S3_RegisterInstance(pd_instance_t *instance)
@@ -101,7 +101,7 @@ void PD_PortEsp32S3_RegisterInstance(pd_instance_t *instance)
     bool needStart = false;
     bool inserted  = false;
 
-    taskENTER_CRITICAL();
+    OSA_ENTER_CRITICAL();
     for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
     {
         if (s_registeredInstances[i] == NULL)
@@ -116,7 +116,7 @@ void PD_PortEsp32S3_RegisterInstance(pd_instance_t *instance)
     {
         needStart = (xTimerIsTimerActive(s_timerHandle) == pdFALSE);
     }
-    taskEXIT_CRITICAL();
+    OSA_EXIT_CRITICAL();
 
     if (inserted && (s_timerHandle != NULL) && needStart)
     {
@@ -126,12 +126,12 @@ void PD_PortEsp32S3_RegisterInstance(pd_instance_t *instance)
 
 /**
  * @brief Unregister a PD instance from the ESP32-S3 port layer
- * 
+ *
  * @details Removes the instance from the scheduler and stops the FreeRTOS timer
  *          if no instances remain active. Safe to call from task context.
- * 
+ *
  * @param[in] instance Pointer to the PD instance to unregister
- * 
+ *
  * @note The timer is stopped automatically when the last instance is unregistered
  */
 void PD_PortEsp32S3_UnregisterInstance(pd_instance_t *instance)
@@ -143,7 +143,7 @@ void PD_PortEsp32S3_UnregisterInstance(pd_instance_t *instance)
 
     bool hasInstances = false;
 
-    taskENTER_CRITICAL();
+    OSA_ENTER_CRITICAL();
     for (size_t i = 0; i < PD_CONFIG_MAX_PORT; ++i)
     {
         if (s_registeredInstances[i] == instance)
@@ -155,7 +155,7 @@ void PD_PortEsp32S3_UnregisterInstance(pd_instance_t *instance)
             hasInstances = true;
         }
     }
-    taskEXIT_CRITICAL();
+    OSA_EXIT_CRITICAL();
 
     if ((s_timerHandle != NULL) && !hasInstances)
     {
@@ -167,12 +167,12 @@ void PD_PortEsp32S3_UnregisterInstance(pd_instance_t *instance)
 
 /**
  * @brief Microsecond delay function for ESP32-S3 platform
- * 
+ *
  * @details Uses ESP-IDF ROM function for precise busy-wait delays.
  *          Can be called from any context (task or ISR).
- * 
+ *
  * @param[in] us Delay duration in microseconds
- * 
+ *
  * @warning This is a busy-wait delay and will block the calling task/core
  */
 void PD_WaitUsec(uint32_t us)

@@ -1,10 +1,10 @@
 /**
  * @file fsl_adapter_gpio_esp32.c
  * @brief GPIO HAL adapter for ESP32-S3 using ESP-IDF
- * 
+ *
  * @details Implements platform-independent GPIO abstraction on ESP32-S3.
  *          Handles ISR service installation and interrupt callbacks.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -37,7 +37,7 @@ static bool s_isrServiceInstalled = false;
 
 /**
  * @brief Map HAL interrupt trigger to ESP-IDF gpio_int_type_t
- * 
+ *
  * @param[in] trigger HAL interrupt trigger enumeration
  * @return ESP-IDF GPIO interrupt type
  */
@@ -63,9 +63,9 @@ static gpio_int_type_t PD_GpioMapTrigger(hal_gpio_interrupt_trigger_t trigger)
 
 /**
  * @brief Ensure GPIO ISR service is installed
- * 
+ *
  * @param[in] intrFlags ESP-IDF ISR allocation flags
- * 
+ *
  * @details Calls gpio_install_isr_service() once per process. Ignores
  *          ESP_ERR_INVALID_STATE if already installed.
  */
@@ -83,7 +83,7 @@ static void PD_GpioEnsureIsrService(uint32_t intrFlags)
 
 /**
  * @brief ISR thunk to dispatch GPIO interrupts to user callbacks
- * 
+ *
  * @param[in] arg Pointer to hal_gpio_handle_obj_t
  */
 static void PD_GpioIsrThunk(void *arg)
@@ -97,7 +97,7 @@ static void PD_GpioIsrThunk(void *arg)
 
 /**
  * @brief Apply pull-up/pull-down configuration to a GPIO pin
- * 
+ *
  * @param[in] pin ESP32 GPIO pin number
  * @param[in] mode HAL pull mode enumeration
  */
@@ -123,12 +123,12 @@ static void PD_GpioApplyPullMode(gpio_num_t pin, hal_gpio_pull_mode_t mode)
 
 /**
  * @brief Initialize a GPIO pin
- * 
+ *
  * @param[in,out] handle Pointer to GPIO handle (will be allocated)
  * @param[in] config Pin configuration
- * 
+ *
  * @return kStatus_HAL_GpioSuccess on success, kStatus_HAL_GpioError otherwise
- * 
+ *
  * @details Calls ESP-IDF gpio_config() and sets initial output level.
  */
 hal_gpio_status_t HAL_GpioInit(hal_gpio_handle_t *handle, const hal_gpio_pin_config_t *config)
@@ -176,10 +176,10 @@ hal_gpio_status_t HAL_GpioInit(hal_gpio_handle_t *handle, const hal_gpio_pin_con
 
 /**
  * @brief Deinitialize a GPIO pin
- * 
+ *
  * @param[in,out] handle Pointer to GPIO handle (will be freed)
  * @return kStatus_HAL_GpioSuccess on success, kStatus_HAL_GpioError otherwise
- * 
+ *
  * @details Removes ISR handler and calls gpio_reset_pin().
  */
 hal_gpio_status_t HAL_GpioDeinit(hal_gpio_handle_t *handle)
@@ -205,13 +205,13 @@ hal_gpio_status_t HAL_GpioDeinit(hal_gpio_handle_t *handle)
 
 /**
  * @brief Install an interrupt callback for a GPIO pin
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[in] callback Callback function
  * @param[in] param User parameter
- * 
+ *
  * @return kStatus_HAL_GpioSuccess on success, kStatus_HAL_GpioError otherwise
- * 
+ *
  * @details Ensures ISR service is installed and adds the ISR handler.
  */
 hal_gpio_status_t HAL_GpioInstallCallback(hal_gpio_handle_t *handle, hal_gpio_callback_t callback, void *param)
@@ -245,10 +245,10 @@ hal_gpio_status_t HAL_GpioInstallCallback(hal_gpio_handle_t *handle, hal_gpio_ca
 
 /**
  * @brief Set GPIO interrupt trigger mode
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[in] triggerMode Trigger mode (rising, falling, both, level)
- * 
+ *
  * @return kStatus_HAL_GpioSuccess on success, kStatus_HAL_GpioError otherwise
  */
 hal_gpio_status_t HAL_GpioSetTriggerMode(hal_gpio_handle_t *handle, hal_gpio_interrupt_trigger_t triggerMode)
@@ -277,12 +277,12 @@ hal_gpio_status_t HAL_GpioSetTriggerMode(hal_gpio_handle_t *handle, hal_gpio_int
 
 /**
  * @brief Configure wake-up functionality on ESP32-S3
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[in] enable Enable (1) or disable (0) wake-up
- * 
+ *
  * @return kStatus_HAL_GpioSuccess on success, kStatus_HAL_GpioError otherwise
- * 
+ *
  * @details Calls gpio_wakeup_enable() or gpio_wakeup_disable().
  */
 hal_gpio_status_t HAL_GpioWakeUpSetting(hal_gpio_handle_t *handle, uint8_t enable)
@@ -307,10 +307,10 @@ hal_gpio_status_t HAL_GpioWakeUpSetting(hal_gpio_handle_t *handle, uint8_t enabl
 
 /**
  * @brief Read the current logic level of a GPIO input
- * 
+ *
  * @param[in] handle Pointer to GPIO handle
  * @param[out] value Pointer to receive the value (0 or 1)
- * 
+ *
  * @return kStatus_HAL_GpioSuccess on success, kStatus_HAL_GpioError otherwise
  */
 hal_gpio_status_t HAL_GpioGetInput(hal_gpio_handle_t *handle, uint8_t *value)

@@ -1,10 +1,10 @@
 /**
  * @file usb_pd_port_stm32.h
  * @brief STM32 port layer public API for USB PD stack
- * 
+ *
  * @details Defines platform-specific configuration structure and registration
  *          functions for STM32 F3/F4/H7 families using STM32Cube HAL and FreeRTOS.
- * 
+ *
  * @author Stefano Fante (STLINE SRL)
  * @date 2025
  */
@@ -16,7 +16,7 @@
 #include <stdint.h>
 
 #include "support/fsl_adapter_gpio.h"
-#include "usb_pd.h"
+#include "usb_pd_interface.h"
 
 #if defined(STM32F3xx)
 #include "stm32f3xx_hal.h"
@@ -34,7 +34,7 @@ extern "C" {
 
 /**
  * @brief STM32-specific PHY configuration structure
- * 
+ *
  * @details Extends the base pd_phy_config_t with STM32 HAL handles, GPIO ports,
  *          I2C timeout settings, and EXTI interrupt configuration.
  */
@@ -57,30 +57,30 @@ typedef struct _pd_phy_stm32_config
 
 /**
  * @brief Register a PD instance with the STM32 port layer
- * 
+ *
  * @param[in] instance Pointer to the PD instance to register
- * 
+ *
  * @note Starts the 1ms FreeRTOS timer if this is the first active instance
  */
 void PD_PortStm32_RegisterInstance(pd_instance_t *instance);
 
 /**
  * @brief Unregister a PD instance from the STM32 port layer
- * 
+ *
  * @param[in] instance Pointer to the PD instance to unregister
- * 
+ *
  * @note Stops the FreeRTOS timer when the last instance is unregistered
  */
 void PD_PortStm32_UnregisterInstance(pd_instance_t *instance);
 
 /**
  * @brief Dispatch EXTI interrupt for PTN5110 ALERT pin
- * 
+ *
  * @details Call this function from your HAL_GPIO_EXTI_Callback to route
  *          ALERT events to the registered PD instances.
- * 
+ *
  * @param[in] gpioPin GPIO pin number that triggered the interrupt
- * 
+ *
  * @note Ensure gpioPin matches the alertPinMask in pd_phy_stm32_config_t
  */
 void PD_PortStm32_DispatchExti(uint16_t gpioPin);

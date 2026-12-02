@@ -1,15 +1,15 @@
 /**
  * @file usb_pd_timer.c
  * @brief USB PD protocol timer management
- * 
+ *
  * @details Implements software timers for USB Power Delivery state machine.
  *          Uses bitmaps for timer state tracking (running/timeout) and 1ms ISR
  *          for decrement-based countdown. Timers are spec-compliant for PD 2.0/3.0.
- * 
+ *
  * @copyright Copyright 2016 - 2017 NXP
  * @copyright All rights reserved.
- * 
- * @license SPDX-License-Identifier: BSD-3-Clause
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "usb_pd_config.h"
@@ -39,13 +39,13 @@
 
 /**
  * @brief Timer timeout callback dispatcher
- * 
+ *
  * @param[in] pdInstance Pointer to PD instance
  * @param[in] timrName Timer identifier (cast from tTimer_t)
- * 
+ *
  * @details Handles timer expiration events. Most timers post a PD_TASK_EVENT_TIME_OUT
  *          event to the policy engine for processing.
- * 
+ *
  * @note 1. Timer has started & timer time out: timrsTimeOutState == 1
  * @note 2. Timer not start || timer time out: timrsRunningState == 0
  */
@@ -72,11 +72,11 @@ static void PD_TimerCallback(pd_instance_t *pdInstance, uint8_t timrName)
 
 /**
  * @brief Check if a timer bit is set in a bitmap array
- * 
+ *
  * @param[in] dataArray Pointer to 32-bit bitmap array (running or timeout state)
  * @param[in] timrName Timer identifier
  * @return 1 if bit is set, 0 otherwise
- * 
+ *
  * @details Uses bitwise operations to efficiently check timer state in packed bitmaps.
  */
 static uint8_t PD_TimerCheckBit(volatile uint32_t *dataArray, tTimer_t timrName)
@@ -96,11 +96,11 @@ static uint8_t PD_TimerCheckBit(volatile uint32_t *dataArray, tTimer_t timrName)
 
 /**
  * @brief Clear a timer (stop and reset)
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] timrName Timer identifier
  * @return kStatus_PD_Success on success, kStatus_PD_Error if invalid timer
- * 
+ *
  * @details Clears both running and timeout states. Thread-safe via critical section.
  */
 pd_status_t PD_TimerClear(pd_handle pdHandle, tTimer_t timrName)
@@ -126,11 +126,11 @@ pd_status_t PD_TimerClear(pd_handle pdHandle, tTimer_t timrName)
 
 /**
  * @brief Check if a timer has started (running or timed out)
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] timrName Timer identifier
  * @return 1 if timer has started, 0 otherwise
- * 
+ *
  * @details Returns true if timer is currently running OR has already timed out.
  */
 uint8_t PD_TimerCheckStarted(pd_handle pdHandle, tTimer_t timrName)
@@ -156,12 +156,12 @@ uint8_t PD_TimerCheckStarted(pd_handle pdHandle, tTimer_t timrName)
 
 /**
  * @brief Start a timer with specified duration
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] timrName Timer identifier
  * @param[in] timrTime Duration in milliseconds (must be > 0)
  * @return kStatus_PD_Success on success, kStatus_PD_Error if invalid parameters
- * 
+ *
  * @details Sets running state, clears timeout state, and initializes countdown value.
  *          Thread-safe via critical section.
  */
@@ -193,11 +193,11 @@ pd_status_t PD_TimerStart(pd_handle pdHandle, tTimer_t timrName, uint16_t timrTi
 
 /**
  * @brief Check if timer is invalid or has timed out
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] timrName Timer identifier
  * @return 1 if timer is not running (invalid or timed out), 0 if running
- * 
+ *
  * @details Used by policy engine to check if timer has expired.
  */
 uint8_t PD_TimerCheckInvalidOrTimeOut(pd_handle pdHandle, tTimer_t timrName)
@@ -209,11 +209,11 @@ uint8_t PD_TimerCheckInvalidOrTimeOut(pd_handle pdHandle, tTimer_t timrName)
 
 /**
  * @brief Check if timer has validly timed out
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] timrName Timer identifier
  * @return 1 if timer has timed out, 0 otherwise
- * 
+ *
  * @details Checks the timeout state bitmap to determine if timer expired.
  */
 uint8_t PD_TimerCheckValidTimeOut(pd_handle pdHandle, tTimer_t timrName)
@@ -225,11 +225,11 @@ uint8_t PD_TimerCheckValidTimeOut(pd_handle pdHandle, tTimer_t timrName)
 
 /**
  * @brief Cancel a range of timers
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @param[in] timrBegin Start of timer range (inclusive)
  * @param[in] timrEnd End of timer range (inclusive)
- * 
+ *
  * @details Clears both running and timeout states for all timers in range.
  *          Thread-safe via critical section.
  */
@@ -256,13 +256,13 @@ void PD_TimerCancelAllTimers(pd_handle pdHandle, tTimer_t timrBegin, tTimer_t ti
 
 /**
  * @brief 1ms ISR timer tick function
- * 
+ *
  * @param[in] pdHandle PD instance handle
- * 
+ *
  * @details Called every 1ms by platform timer ISR (FreeRTOS or Arduino cooperative).
  *          Decrements all running timers and triggers callbacks on expiration.
  *          Also calls PD_AltModeTimer1msISR() if alternate modes are enabled.
- * 
+ *
  * @warning Must be called from ISR context or with interrupts disabled
  */
 void PD_TimerIsrFunction(pd_handle pdHandle)
@@ -309,9 +309,9 @@ void PD_TimerIsrFunction(pd_handle pdHandle)
 
 /**
  * @brief Initialize timer subsystem for a PD instance
- * 
+ *
  * @param[in] pdHandle PD instance handle
- * 
+ *
  * @details Clears all timer bitmaps and countdown values to zero.
  */
 void PD_TimerInit(pd_handle pdHandle)
@@ -332,10 +332,10 @@ void PD_TimerInit(pd_handle pdHandle)
 
 /**
  * @brief Check if any timers are currently running
- * 
+ *
  * @param[in] pdHandle PD instance handle
  * @return 1 if any timer is running, 0 if all idle
- * 
+ *
  * @details Scans all running state bitmaps for non-zero values.
  */
 uint8_t PD_TimerBusy(pd_handle pdHandle)

@@ -117,6 +117,12 @@ pd_status_t PDPTN5110_HalInit(pd_handle pdHandle)
     /* Reset fault control to default value. */
     Reg_BusWriteByte(pdInstance, fault_control, 0x00U);
 
+    /* Start with VCONN off even if the controller stayed powered across an MCU reset. */
+    Reg_BusModifyByteField(pdInstance, power_control,
+                          TCPC_POWER_CONTROL_ENABLE_VCONN_MASK |
+                              TCPC_POWER_CONTROL_VCONN_POWER_SUPPORTED_MASK,
+                          0U);
+
     /* Sync register */
     PDPTN5110_RegCacheSynC(pdInstance, kRegModule_All);
 
@@ -161,7 +167,7 @@ void PDPTN5110_RegCacheSynC(pd_instance_t *pdInstance, RegModuleMaskTcpc_t mask)
 {
     if (((uint16_t)mask & (uint16_t)kRegModule_Intc) != 0U)
     {
-        (void)Reg_BusReadBlock(pdInstance, alert, 2, (uint8_t *)&pdInstance->tcpcRegCache.INTERRUPT.alert);
+        (void)Reg_BusReadBlock(pdInstance, alert, 2, (uint8_t *)&pdInstance->tcpcRegCache.INTERRUPT_STATUS.alert);
     }
 
     /* update tcpc_control / roleControl / fault_control / power_control together */
@@ -388,9 +394,7 @@ void PDPTN5110_ControlVbusMonitorAndDetect(pd_instance_t *pdInstance, uint8_t en
  */
 void PDPTN5110_ControlVbusSourceOrSink(pd_instance_t *pdInstance, pd_ptn5110_ctrl_pin_t *set)
 {
-    OSA_SR_ALLOC();
-
-    OSA_ENTER_CRITICAL();
+    /* Only the PD task writes the power path. I2C must run with interrupts enabled. */
     if (set->enSRC != 0U)
     {
         /* Enable auto discharge when sourcing or sinking Vbus(attached) */
@@ -417,7 +421,6 @@ void PDPTN5110_ControlVbusSourceOrSink(pd_instance_t *pdInstance, pd_ptn5110_ctr
         Reg_BusWriteByte(pdInstance, command, (uint8_t)TCPC_DISABLESINKVBUS);
     }
 
-    OSA_EXIT_CRITICAL();
 }
 
 #if defined(PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE) && (PD_CONFIG_PD3_FAST_ROLE_SWAP_ENABLE)
@@ -619,7 +622,7 @@ void PDPTN5110_IntcProcessIntAll(pd_instance_t *pdInstance)
     uint16_t RegValue;
 
     PDPTN5110_RegCacheSynC(pdInstance, kRegModule_Intc);
-    ClrValue = Reg_CacheRead(pdInstance, INTERRUPT, alert);
+    ClrValue = Reg_CacheRead(pdInstance, INTERRUPT_STATUS, alert);
     RegValue = ClrValue & Reg_CacheRead(pdInstance, MASK, alert_mask); /* Clear only SEEN status */
 
     if (RegValue != 0U)

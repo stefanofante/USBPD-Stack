@@ -1,0 +1,28 @@
+digraph USBPD {
+  graph [rankdir=TB, bgcolor="#0b2338", pad=0.35, nodesep=0.45, ranksep=0.55,
+         fontname="DejaVu Sans", fontsize=24, fontcolor="#e8f5ff", labelloc=t,
+         label="USB POWER DELIVERY  /  TWO CONTROLLERS"];
+  node [shape=box, style="rounded,filled", fontname="DejaVu Sans", fontsize=13,
+        fontcolor="#ffffff", fillcolor="#153b58", color="#417899", margin="0.22,0.13"];
+  edge [color="#73b9da", penwidth=1.5, arrowsize=0.7, fontname="DejaVu Sans",
+        fontcolor="#e8f5ff", fontsize=10];
+
+  app [label="Firmware application (C++)"];
+  port [label="usbpd::Port\nVerify chip identity, start and poll one backend", fillcolor="#236178"];
+  modes [label="Shared C++ Alternate Mode policy\nDisplayPort · Thunderbolt 3 · VirtualLink · HDMI/MHL profiles\nExclusive connector reservation and VDM state"];
+  fusb [label="FUSB302B path\nLocal onsemi-compatible core\nFUSB302B registers, FIFO and INT_N"];
+  ptn [label="PTN5110 path\nNXP MCUXpresso PD engine\nTCPCI registers and ALERT"];
+  hal [label="MCU board adapters\nArduino · ESP32-S3 (ESP-IDF) · STM32Cube + FreeRTOS"];
+  connector [label="USB Type-C connector\nCC / VBUS control · external mux or PHY for an Alt Mode"];
+
+  app -> port;
+  port -> modes [label="mode API"];
+  port -> fusb [label="DEVICE_ID"];
+  port -> ptn [label="VID + PID + DEVICE_ID"];
+  modes -> fusb [label="VDM adapter"];
+  modes -> ptn [label="VDM adapter"];
+  {rank=same; fusb; ptn}
+  fusb -> hal [label="I²C  /  clock  /  GPIO"];
+  ptn -> hal [label="I²C  /  timers  /  GPIO"];
+  hal -> connector;
+}
